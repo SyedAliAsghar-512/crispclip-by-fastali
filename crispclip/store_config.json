@@ -1,5 +1,5 @@
 {
-  "_help": "Shop settings. Fill the three PASTE_ lines (see server/SETUP.md). Prices are in PKR.",
+  "_help": "Shop settings. Prices are in PKR. See server/SETUP.md.",
   "plans": {
     "monthly": {
       "name": "Monthly",
@@ -17,11 +17,11 @@
   "payment": {
     "bank": "NayaPay",
     "account_title": "Syed Ali Asghar",
-    "iban": "PASTE_YOUR_IBAN_HERE",
+    "iban": "PK05NAYA1234503328622123",
     "note": "Send the exact amount in PKR. Buyers abroad: your bank converts it."
   },
-  "orders_url": "PASTE_YOUR_ORDER_SHEET_URL_HERE",
-  "support_email": "PASTE_YOUR_SUPPORT_EMAIL_HERE",
+  "orders_url": "https://script.google.com/macros/s/AKfycbzBeWQvEeCUwDRdeTNTIpIt1OJS7ZtAfdVL4dzjP_jScm9lDqgJqpukVUZHHUDBJAgaGQ/exec",
+  "support_email": "aligee512@gmail.com",
   "revoked_url": "https://syedaliasghar-512.github.io/crispclip/revoked.json",
   "rates_url": "https://syedaliasghar-512.github.io/crispclip/rates.json",
   "public_key": "oXDhdC1yvVGbdoBIy6OktWZ0mKehDcIOoFervUr87hk=",
