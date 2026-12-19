@@ -86,12 +86,10 @@ python scripts/smoke_test.py
 
 ### Releasing
 
-1. Bump `VERSION` in `crispclip/__init__.py`.
-2. Push a tag such as `v1.1.0`. GitHub Actions builds the Windows installer and both macOS apps, then publishes them
-   to the public [crispclip](https://github.com/SyedAliAsghar-512/crispclip) repo, where the website and the in-app
-   updater find them.
-3. One-time setup for step 2: add a repository secret `RELEASES_TOKEN`, a fine-grained token with
-   **Contents: read and write** on `SyedAliAsghar-512/crispclip` only. Without it, the release stays on this repo.
+1. Bump `VERSION` in `crispclip/__init__.py`, commit, and push a tag such as `v1.1.0`.
+2. In the public [crispclip](https://github.com/SyedAliAsghar-512/crispclip) repo, open **Actions → Release → Run workflow**
+   and enter `v1.1.0`. It builds the Windows installer and both macOS apps from this repo and publishes them there,
+   where the website and the in-app updater find them. Both repos are public, so no token is needed.
 
 Download file names stay fixed (`CrispClip-Windows-Setup.exe`, `CrispClip-macOS-Apple-Silicon.dmg`,
 `CrispClip-macOS-Intel.dmg`), so links like `releases/latest/download/<name>` always point at the newest version.

@@ -1,7 +1,8 @@
 name: Build apps
 
 # Builds the Windows installer and the macOS apps (Apple Silicon and Intel).
-# Run it by hand from the Actions tab, or push a tag like v1.0.0 to also publish a GitHub Release.
+# Run it by hand from the Actions tab, or push a tag like v1.0.0 to also publish a release here.
+# Public downloads are published by the Release workflow in SyedAliAsghar-512/crispclip.
 on:
   workflow_dispatch:
     inputs:
@@ -100,26 +101,12 @@ jobs:
     needs: build
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
-    env:
-      RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: release
           merge-multiple: true
-      # Downloads are published on the public repo that hosts the website, so anyone can install
-      # them while this source repo stays private. Needs a RELEASES_TOKEN secret: a fine-grained
-      # token with "Contents: read and write" on SyedAliAsghar-512/crispclip only.
-      - name: Publish to the public download repo
-        if: env.RELEASES_TOKEN != ''
-        env:
-          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
-        run: |
-          gh release create "$GITHUB_REF_NAME" release/* \
-            --repo SyedAliAsghar-512/crispclip \
-            --title "CrispClip By FastAli $GITHUB_REF_NAME" \
-            --notes-file packaging/RELEASE_NOTES.md
       - name: Keep a copy on this repo
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
