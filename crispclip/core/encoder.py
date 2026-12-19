@@ -46,11 +46,13 @@ def _video_args(info: MediaInfo, plan: OutputPlan) -> list[str]:
 
 
 def build_commands(info: MediaInfo, plan: OutputPlan, dst: str, passlog: str) -> list[list[str]]:
+    # Two-pass options are limited to the video stream (":v"). FFmpeg 9 otherwise applies them to the
+    # AAC encoder too and fails looking for a pass log for the audio stream.
     ffmpeg = tool("ffmpeg")
     base = [ffmpeg, "-hide_banner", "-nostdin", "-y", "-loglevel", "error", "-progress", "pipe:1", "-nostats"]
     video = _video_args(info, plan)
 
-    pass1 = base + ["-i", info.path] + video + ["-pass", "1", "-passlogfile", passlog, "-an", "-f", "null", os.devnull]
+    pass1 = base + ["-i", info.path] + video + ["-pass:v", "1", "-passlogfile:v", passlog, "-an", "-f", "null", os.devnull]
 
     inputs = ["-i", info.path]
     if plan.silent_audio:
@@ -60,7 +62,7 @@ def build_commands(info: MediaInfo, plan: OutputPlan, dst: str, passlog: str) ->
         audio_map = ["-map", f"0:{info.audio_index}"]
     audio = ["-c:a", "aac", "-b:a", f"{plan.audio_kbps}k", "-ac", "2", "-ar", "48000"]
     pass2 = (base + inputs + video + audio_map + audio
-             + ["-pass", "2", "-passlogfile", passlog, "-map_metadata", "-1",
+             + ["-pass:v", "2", "-passlogfile:v", passlog, "-map_metadata", "-1",
                 "-metadata:s:v", "handler_name=VideoHandler", "-metadata:s:a", "handler_name=SoundHandler",
                 "-movflags", "+faststart", dst])
     return [pass1, pass2]

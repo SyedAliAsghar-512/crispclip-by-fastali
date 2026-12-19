@@ -1,4 +1,4 @@
-"""Output presets and the per-video output plan."""
+"""The output preset and the per-video output plan."""
 
 from __future__ import annotations
 
@@ -11,8 +11,7 @@ from .media import MediaInfo
 class Preset:
     key: str
     name: str
-    tagline: str
-    description: str
+    summary: str
     allow_60fps: bool
     kbps_60: int  # video bitrate when the output is 60 fps
     kbps_30: int  # video bitrate when the output is 30 fps or less
@@ -22,24 +21,11 @@ class Preset:
 MAX_QUALITY = Preset(
     key="max",
     name="Max Quality",
-    tagline="1080p · up to 60 fps · 20 Mbps",
-    description="The 'check 2' recipe. Sharpest and smoothest. Best for viewers on Wi-Fi or fast 4G/5G.",
+    summary="1080p · up to 60 fps · H.264 20 Mbps, two-pass · AAC 192 kbps",
     allow_60fps=True,
     kbps_60=20000,
     kbps_30=12000,
 )
-
-BALANCED = Preset(
-    key="balanced",
-    name="Balanced",
-    tagline="1080p · 30 fps · 6 Mbps",
-    description="The 'check 3' recipe. Still sharper than normal TikTok uploads, and plays on slower mobile data.",
-    allow_60fps=False,
-    kbps_60=6000,
-    kbps_30=6000,
-)
-
-PRESETS = [MAX_QUALITY, BALANCED]
 
 
 @dataclass
@@ -74,7 +60,7 @@ def _even(n: float) -> int:
     return max(2, int(round(n / 2)) * 2)
 
 
-def plan_output(info: MediaInfo, preset: Preset) -> OutputPlan:
+def plan_output(info: MediaInfo, preset: Preset = MAX_QUALITY) -> OutputPlan:
     src_fps = info.avg_fps or info.r_fps or 30
     if preset.allow_60fps and src_fps >= 50:
         fps = 60
@@ -93,13 +79,12 @@ def plan_output(info: MediaInfo, preset: Preset) -> OutputPlan:
     kbps = preset.kbps_60 if fps >= 50 else preset.kbps_30
     if short < 1080:  # smaller pictures need fewer bits for the same quality
         kbps = int(kbps * max(0.35, (width * height) / (1920 * 1080)))
-    maxrate = int(kbps * 1.2)
     return OutputPlan(
         width=width,
         height=height,
         fps=fps,
         video_kbps=kbps,
-        maxrate_kbps=maxrate,
+        maxrate_kbps=int(kbps * 1.2),
         bufsize_kbps=kbps * 2,
         audio_kbps=preset.audio_kbps,
         tonemap=info.is_hdr,

@@ -1,99 +1,108 @@
-<p align="center"><img src="assets/icon.png" width="120" alt="CrispClip icon"></p>
+<p align="center"><img src="assets/icon.png" width="112" alt="CrispClip icon"></p>
 
 <h1 align="center">CrispClip By FastAli</h1>
 <p align="center"><b>Software developed by Syed Ali Asghar</b></p>
-<p align="center">Upload gameplay to TikTok in full HD: 1080p, up to 60 fps, without the quality drop.</p>
+<p align="center">Export gameplay for TikTok in full quality: 1080p, up to 60 fps, without the quality drop after upload.</p>
+<p align="center"><a href="https://syedaliasghar-512.github.io/crispclip/">Website and downloads</a></p>
 
 ---
 
 ## What it does
 
-Drop in a clip and CrispClip:
+Open a video and CrispClip:
 
-1. **Checks it**: resolution, frame rate, frame timing (stutter), bitrate, codec, HDR, sound, and real detail.
-2. **Warns you** about anything that will lower quality after upload, and says how to avoid it.
-3. **Makes the HD file**: steady 60 fps (or 30), 1080p, two-pass H.264 + AAC 48 kHz stereo.
-4. **Applies the HD upload patch**, so TikTok plays your exact file instead of re-compressing it.
+1. **Analyzes it**: resolution, frame rate and frame timing (stutter), bitrate, codec, HDR, sound and real detail.
+2. **Explains anything that lowers quality** after upload, with a tip to avoid it.
+3. **Exports Max Quality**: 1080p, steady 60 fps (30 fps sources stay 30), two-pass H.264 at 20 Mbps
+   (12 Mbps at 30 fps), AAC 192 kbps 48 kHz stereo.
+4. **Applies the HD upload patch**, so TikTok plays the uploaded file instead of re-compressing it.
 5. **Verifies the result**: same frame count, picture bit-for-bit untouched by the patch, patch present.
 
-| Preset | Recipe | Viewers need | Best for |
-|---|---|---|---|
-| **Max Quality** (default) | 1080p · 60 fps · 20 Mbps (30 fps clips: 12 Mbps) | ~24 Mbps | Sharpest, smoothest. Same as the tested "check 2" upload. |
-| **Balanced** | 1080p · 30 fps · 6 Mbps | ~7 Mbps | Viewers on mobile data. Same as "check 3". |
+Files are saved as `output.mp4`, then `output1.mp4`, `output2.mp4` and so on, so nothing is overwritten.
 
-Tested on TikTok (December 2026): uploads made this way came back marked `original`, at 1080p 60 fps,
-with TikTok serving the exact uploaded file.
-
-## Warnings it shows
+## Analysis checks
 
 | Check | Level | Why it matters |
 |---|---|---|
 | Resolution below 1080p | Warning | Never upscaled. Stretching adds size, not detail. |
-| Uneven frame timing / dropped frames | Warning | Looks like lag. Fixed to a steady frame rate; missing frames can't be restored. |
+| Uneven frame timing, dropped frames | Warning | Looks like lag. Fixed to a constant frame rate; missing frames can't be restored. |
 | Low source bitrate | Warning | Blocks from an earlier squeeze are baked in. |
-| HDR video | Warning / Problem | Looks washed out on TikTok. Converted to SDR when possible. |
+| HDR video | Warning / Problem | Looks washed out on TikTok. Converted to SDR when FFmpeg supports it. |
 | Interlaced video | Warning | Comb lines in motion. Removed automatically. |
-| High viewer bandwidth | Warning | TikTok makes no smaller copies of a patched file. Slow connections buffer. |
 | Large output | Warning | Long upload, and the patch needs memory. |
-| Already re-encoded by CapCut/TikTok editor | Note | Each re-encode loses detail. |
+| Already re-encoded by CapCut or the TikTok editor | Note | Each re-encode loses detail. |
 | Softer than true 1080p | Note | Upscaled or over-sharpened sources can't gain detail. |
-| Under 50 fps | Note | Output stays 30 fps; no fake 60. |
-| No sound / mono / low audio quality | Note | Silent track added (needed for the patch) or converted to stereo. |
+| Under 50 fps | Note | Output stays 30 fps. No fake 60. |
+| Viewer bandwidth | Note | TikTok serves the exact file; very slow connections may pause. |
+| No sound, mono, low audio quality | Note | Silent track added (the patch needs one) or converted to stereo. |
 | Landscape | Note | Black bars in the feed; 9:16 fills the screen. |
 
-After processing, it lists the upload steps that keep quality (upload from a computer in TikTok Studio,
-don't re-save the file, don't add TikTok sounds or filters, send files without messaging apps)
-and the risks below.
+## Built for everyone
+
+- **Windows 10/11 (64-bit), Macs with Apple chips and Intel Macs.** FFmpeg is built in, so there's nothing else to install.
+- **Uses what's already there.** CrispClip uses its built-in FFmpeg first, then a working FFmpeg already installed on
+  the computer (Homebrew, MacPorts, Chocolatey, Scoop, winget or `C:\ffmpeg`). It never downloads or reinstalls tools.
+- **Keyboard friendly.** `Ctrl/⌘+O` open, `Ctrl/⌘+Enter` export, `Esc` cancel, `Ctrl/⌘+N` new export, `Tab` moves
+  between controls with a visible focus ring. Status icons and rows have screen-reader labels.
+- **Updates itself.** Checks for a new version at most once a day (turn it off in the update window). On Windows the
+  update installs and reopens CrispClip; on Mac the new disk image opens. Downloads are checked against GitHub's
+  SHA-256 before opening. **About → Check for Updates** checks right away.
 
 ## Install
 
-Download the latest build from the **Releases** page (or the **Actions** tab → latest run → Artifacts).
+Download from the [website](https://syedaliasghar-512.github.io/crispclip/) or the
+[Releases page](https://github.com/SyedAliAsghar-512/crispclip/releases/latest).
 
-- **Windows 10/11:** run `CrispClip-By-FastAli-…-Windows-Setup.exe`. If "Windows protected your PC" appears,
-  click **More info → Run anyway**. A portable ZIP is also provided.
-- **Mac (Apple chip or Intel):** open the matching `.dmg` and drag the app into Applications. On first open,
-  if macOS blocks it, open **System Settings → Privacy & Security** and click **Open Anyway**.
+- **Windows:** run `CrispClip-Windows-Setup.exe`. If "Windows protected your PC" appears, click **More info → Run anyway**.
+- **Mac:** open `CrispClip-macOS-Apple-Silicon.dmg` (M1 and newer) or `CrispClip-macOS-Intel.dmg`, and drag the app
+  into Applications. If macOS blocks the first launch, open **System Settings → Privacy & Security → Open Anyway**.
 
-These warnings appear because the apps aren't signed with paid Apple/Microsoft developer certificates.
-FFmpeg is included; nothing else to install.
+These prompts appear because the apps aren't signed with paid Apple/Microsoft developer certificates yet.
 
-## Risks: please read
+## Notes
 
 - Not affiliated with, endorsed by, or connected to TikTok.
-- The HD patch changes the file so TikTok skips its own compression. This may break TikTok's Terms of
-  Service. Test on a second account first. You use it at your own risk.
-- TikTok can change its upload processing at any time, and the patch may stop working.
-- Patched files carry a note from the open-source patcher ("Patched by tiktok-lossless-upload").
-- The last 0.1 s of audio is replaced. The patch method needs this.
+- The HD patch changes the file so TikTok skips its own compression, which may break TikTok's Terms of Service.
+  TikTok can change upload processing at any time.
+- Patched files carry a note from the open-source patcher, and the last 0.1 s of audio is replaced (the method needs it).
 
 ## For developers
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements-build.txt
-python run_crispclip.py              # needs ffmpeg/ffprobe on PATH or in ./bin
-python -m pytest -q                  # rule tests + end-to-end tests on generated clips
+python run_crispclip.py              # uses ./bin, or an installed FFmpeg with libx264
+python -m pytest -q                  # rules, updater and end-to-end exports of generated clips
 ```
 
 Build locally:
 
 ```bash
-python scripts/fetch_ffmpeg.py macos-arm64   # or macos-x64 / windows-x64
+python scripts/fetch_ffmpeg.py macos-arm64   # or macos-x64 / windows-x64; skips if ./bin already works
 python scripts/make_icons.py                 # only after changing the icon
 python -m PyInstaller --noconfirm crispclip.spec
 python scripts/smoke_test.py
 ```
 
-GitHub Actions (`.github/workflows/build.yml`) builds the Windows installer and both macOS apps.
-Run it from the Actions tab, or push a tag such as `v1.0.0` to publish a Release.
+### Releasing
+
+1. Bump `VERSION` in `crispclip/__init__.py`.
+2. Push a tag such as `v1.1.0`. GitHub Actions builds the Windows installer and both macOS apps, then publishes them
+   to the public [crispclip](https://github.com/SyedAliAsghar-512/crispclip) repo, where the website and the in-app
+   updater find them.
+3. One-time setup for step 2: add a repository secret `RELEASES_TOKEN`, a fine-grained token with
+   **Contents: read and write** on `SyedAliAsghar-512/crispclip` only. Without it, the release stays on this repo.
+
+Download file names stay fixed (`CrispClip-Windows-Setup.exe`, `CrispClip-macOS-Apple-Silicon.dmg`,
+`CrispClip-macOS-Intel.dmg`), so links like `releases/latest/download/<name>` always point at the newest version.
 
 ### Layout
 
 ```
-crispclip/core/    media probing, presets, warning rules, encoder, HD patch, verification, pipeline
-crispclip/ui/      Qt window, widgets, theme
+crispclip/core/    probing, preset, analysis rules, encoder, HD patch, verification, pipeline, updates, tools
+crispclip/ui/      window, animated widgets, theme
 crispclip/vendor/  unmodified tiktok-lossless-upload patcher (MIT)
-scripts/           FFmpeg download, icon, packaging, smoke test, screenshot tools
+scripts/           FFmpeg download, icons, packaging, smoke test, screenshots
 packaging/         Windows installer script, release notes
 ```
 

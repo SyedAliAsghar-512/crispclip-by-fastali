@@ -1,4 +1,4 @@
-"""The CrispClip window: start, checking, review, working and done screens."""
+"""The CrispClip window: open, analyze, export, done. Plus About and software updates."""
 
 from __future__ import annotations
 
@@ -7,26 +7,27 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
-from PySide6.QtCore import QObject, Qt, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QFontMetrics, QIcon
-from PySide6.QtWidgets import (QCheckBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QMainWindow,
-                               QMessageBox, QProgressBar, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout,
-                               QWidget)
+from PySide6.QtCore import QObject, QSettings, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QIcon, QKeySequence, QShortcut
+from PySide6.QtWidgets import (QCheckBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMainWindow,
+                               QMessageBox, QProgressBar, QScrollArea, QTextBrowser, QVBoxLayout, QWidget)
 
 from .. import APP_NAME, APP_SHORT, CREDIT_LINE, DEVELOPER, VERSION
 from ..core import checks as checks_mod
-from ..core import pipeline
+from ..core import pipeline, updates
 from ..core.encoder import Cancelled
-from ..core.presets import BALANCED, MAX_QUALITY, PRESETS
-from ..core.tools import ToolMissing, find_tool, ffmpeg_version
+from ..core.presets import MAX_QUALITY
+from ..core.tools import ToolMissing, find_tool, tool_summary
 from . import theme
-from .widgets import (Badge, CompareTable, DropZone, FindingRow, Pill, PresetCard, StatTile, StepRow, card,
-                      clear_layout, label, rounded_pixmap, shadow)
+from .widgets import (Button, CompareTable, DropArea, FadeStack, IssueRow, PropertyList, SmoothProgress, StatusIcon,
+                      StepRow, choose_video, clear_layout, label, panel, rounded_pixmap, separator)
 
 TIKTOK_STUDIO_URL = "https://www.tiktok.com/tiktokstudio/upload"
 IS_MAC = sys.platform == "darwin"
 IS_WINDOWS = os.name == "nt"
+UPDATE_INTERVAL_S = 24 * 3600
 
 
 def fmt_size(n: int) -> str:
@@ -68,6 +69,27 @@ def show_in_folder(path: str) -> None:
         subprocess.Popen(["xdg-open", os.path.dirname(path)])
 
 
+def scroll(content: QWidget) -> QScrollArea:
+    area = QScrollArea()
+    area.setWidgetResizable(True)
+    area.setFrameShape(QFrame.NoFrame)
+    area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+    area.setWidget(content)
+    return area
+
+
+def panel_header(title: str, right: QWidget | str | None = None) -> QHBoxLayout:
+    row = QHBoxLayout()
+    row.setSpacing(8)
+    row.addWidget(label(title, "PanelTitle"))
+    row.addStretch(1)
+    if isinstance(right, str):
+        row.addWidget(label(right, "Muted"))
+    elif right is not None:
+        row.addWidget(right)
+    return row
+
+
 class Bridge(QObject):
     """Carries results from worker threads back to the window thread."""
 
@@ -78,21 +100,187 @@ class Bridge(QObject):
     finished = Signal(object)
     failed = Signal(str)
     cancelled = Signal()
+    updateFound = Signal(object, bool)
+    updateNone = Signal(bool)
+    updateError = Signal(str, bool)
+
+
+class UpdateDialog(QDialog):
+    """Shows what's new, then downloads, verifies and opens the installer."""
+
+    progressed = Signal(float)
+    downloaded = Signal(str)
+    downloadFailed = Signal(str)
+
+    def __init__(self, info: updates.UpdateInfo, settings: QSettings, parent=None):
+        super().__init__(parent)
+        self.info = info
+        self.settings = settings
+        self.cancel = threading.Event()
+        self.setWindowTitle("Software Update")
+        self.setMinimumWidth(520)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(22, 20, 22, 18)
+        lay.setSpacing(12)
+        top = QHBoxLayout()
+        top.setSpacing(14)
+        icon = QLabel()
+        icon.setPixmap(theme.icon_pixmap(56))
+        top.addWidget(icon, 0, Qt.AlignTop)
+        words = QVBoxLayout()
+        words.setSpacing(2)
+        words.addWidget(label(f"{APP_SHORT} {info.version} is available", "PageTitle"))
+        words.addWidget(label(f"You have version {VERSION}.", "Muted"))
+        top.addLayout(words, 1)
+        lay.addLayout(top)
+        notes = QTextBrowser()
+        notes.setOpenExternalLinks(True)
+        notes.setMarkdown(info.notes or "Bug fixes and improvements.")
+        notes.setMinimumHeight(160)
+        lay.addWidget(notes)
+        self.auto = QCheckBox("Check for updates automatically")
+        self.auto.setChecked(settings.value("updates/auto", True, type=bool))
+        self.auto.toggled.connect(lambda on: settings.setValue("updates/auto", on))
+        lay.addWidget(self.auto)
+        self.bar = SmoothProgress()
+        self.bar.setAccessibleName("Download progress")
+        self.bar.setVisible(False)
+        lay.addWidget(self.bar)
+        self.status = label("", "Muted", wrap=True)
+        self.status.setVisible(False)
+        lay.addWidget(self.status)
+        row = QHBoxLayout()
+        self.skip = Button("Skip This Version", "ghost")
+        self.later = Button("Later", "secondary")
+        self.install = Button("Download and Install" if info.asset_url else "Open Download Page", "primary")
+        row.addWidget(self.skip)
+        row.addStretch(1)
+        row.addWidget(self.later)
+        row.addWidget(self.install)
+        lay.addLayout(row)
+        self.skip.clicked.connect(self._skip)
+        self.later.clicked.connect(self._later)
+        self.install.clicked.connect(self._install)
+        self.install.setDefault(True)
+        self.progressed.connect(lambda f: self.bar.glide_to(int(f * 1000)))
+        self.downloaded.connect(self._run_installer)
+        self.downloadFailed.connect(self._failed)
+
+    def _skip(self):
+        self.settings.setValue("updates/skipped", self.info.version)
+        self.reject()
+
+    def _later(self):
+        self.cancel.set()
+        self.reject()
+
+    def _install(self):
+        if not self.info.asset_url:
+            QDesktopServices.openUrl(QUrl(self.info.page_url))
+            self.accept()
+            return
+        self.install.setEnabled(False)
+        self.skip.setEnabled(False)
+        self.later.setText("Cancel")
+        self.bar.setVisible(True)
+        self.status.setVisible(True)
+        self.status.setText(f"Downloading {self.info.asset_name} ({fmt_size(self.info.asset_size)})…")
+        dest = os.path.join(tempfile.gettempdir(), "CrispClip-update")
+
+        def work():
+            try:
+                self.downloaded.emit(updates.download(self.info, dest, self.progressed.emit, self.cancel))
+            except Exception as exc:  # noqa: BLE001 - shown to the user
+                self.downloadFailed.emit(str(exc))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _failed(self, message: str):
+        if self.cancel.is_set():
+            return
+        self.status.setText(message)
+        self.install.setEnabled(True)
+        self.later.setText("Later")
+
+    def _run_installer(self, path: str):
+        try:
+            updates.start_installer(path)
+        except Exception as exc:  # noqa: BLE001
+            self._failed(str(exc))
+            return
+        if IS_WINDOWS:
+            self.status.setText("Installing… CrispClip will reopen when it's done.")
+            QTimer.singleShot(600, lambda: self.parent().close() if self.parent() else None)
+        else:
+            self.status.setText("The installer is open. Drag CrispClip into Applications to replace the old "
+                                "version, then open it again.")
+        self.later.setText("Close")
+        self.later.clicked.disconnect()
+        self.later.clicked.connect(self.accept)
+
+
+class AboutDialog(QDialog):
+    def __init__(self, window: "MainWindow"):
+        super().__init__(window)
+        self.setWindowTitle(f"About {APP_NAME}")
+        self.setFixedWidth(440)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(24, 22, 24, 18)
+        lay.setSpacing(6)
+        icon = QLabel()
+        icon.setPixmap(theme.icon_pixmap(72))
+        lay.addWidget(icon, 0, Qt.AlignHCenter)
+        name = label(APP_NAME, "PageTitle")
+        name.setAlignment(Qt.AlignCenter)
+        lay.addWidget(name)
+        ver = label(f"Version {VERSION}", "Muted")
+        ver.setAlignment(Qt.AlignCenter)
+        lay.addWidget(ver)
+        credit = label(CREDIT_LINE, "Strong")
+        credit.setAlignment(Qt.AlignCenter)
+        lay.addSpacing(6)
+        lay.addWidget(credit)
+        info = label("Prepares gameplay videos for full-quality TikTok uploads: checks the video, fixes frame "
+                     "timing, exports 1080p H.264 and applies the HD upload patch.", "Muted", wrap=True)
+        info.setAlignment(Qt.AlignCenter)
+        lay.addSpacing(4)
+        lay.addWidget(info)
+        legal = label(f"{tool_summary()} (GPL) · tiktok-lossless-upload (MIT) · Qt for Python (LGPL)<br>"
+                      f"Not affiliated with TikTok. © 2026 {DEVELOPER}", "Faint", wrap=True)
+        legal.setAlignment(Qt.AlignCenter)
+        lay.addSpacing(8)
+        lay.addWidget(legal)
+        lay.addSpacing(12)
+        self.update_status = label("", "Muted", wrap=True)
+        self.update_status.setAlignment(Qt.AlignCenter)
+        lay.addWidget(self.update_status)
+        row = QHBoxLayout()
+        check = Button("Check for Updates", "secondary")
+        check.clicked.connect(lambda: (self.update_status.setText("Checking…"), window.check_updates(manual=True)))
+        close = Button("Close", "primary")
+        close.clicked.connect(self.accept)
+        row.addWidget(check)
+        row.addStretch(1)
+        row.addWidget(close)
+        lay.addLayout(row)
 
 
 class MainWindow(QMainWindow):
-    def __init__(self):
+    def __init__(self, check_updates_on_start: bool = True):
         super().__init__()
         self.setWindowTitle(APP_NAME)
         self.setWindowIcon(QIcon(theme.icon_pixmap(256)))
-        self.setMinimumSize(1080, 720)
-        self.resize(1280, 860)
+        self.setMinimumSize(1040, 700)
+        self.resize(1240, 820)
 
-        self.preset = MAX_QUALITY
+        self.settings = QSettings("FastAli", "CrispClip")
         self.analysis: pipeline.Analysis | None = None
-        self.out_dir: str | None = None
+        self.out_dir: str | None = self.settings.value("output/folder", "", type=str) or None
         self.cancel_event: threading.Event | None = None
         self.busy = False
+        self.work_started = 0.0
+        self.about: AboutDialog | None = None
+        self.pending_update: updates.UpdateInfo | None = None
         self.workdir = tempfile.mkdtemp(prefix="crispclip_ui_")
 
         self.bridge = Bridge()
@@ -103,140 +291,146 @@ class MainWindow(QMainWindow):
         self.bridge.finished.connect(self._on_finished)
         self.bridge.failed.connect(self._on_failed)
         self.bridge.cancelled.connect(self._on_cancelled)
+        self.bridge.updateFound.connect(self._on_update_found)
+        self.bridge.updateNone.connect(self._on_update_none)
+        self.bridge.updateError.connect(self._on_update_error)
 
         root = QWidget()
         root.setObjectName("Root")
         v = QVBoxLayout(root)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(0)
-        v.addWidget(self._build_header())
-        self.stack = QStackedWidget()
+        v.addWidget(self._build_toolbar())
+        self.stack = FadeStack()
         v.addWidget(self.stack, 1)
-        v.addWidget(self._build_footer())
+        v.addWidget(self._build_statusbar())
         self.setCentralWidget(root)
 
-        self.start_page = self._build_start()
-        self.loading_page = self._build_loading()
+        self.empty_page = self._build_empty()
+        self.analyzing_page = self._build_analyzing()
         self.review_page = QWidget()
         self.working_page = self._build_working()
         self.done_page = QWidget()
-        for page in (self.start_page, self.loading_page, self.review_page, self.working_page, self.done_page):
+        for page in (self.empty_page, self.analyzing_page, self.review_page, self.working_page, self.done_page):
             self.stack.addWidget(page)
-        self.stack.setCurrentWidget(self.start_page)
+        self.stack.setCurrentWidget(self.empty_page)
+        self._shortcuts()
+        self.elapsed_timer = QTimer(self)
+        self.elapsed_timer.setInterval(1000)
+        self.elapsed_timer.timeout.connect(self._tick)
+
+        if check_updates_on_start and self.settings.value("updates/auto", True, type=bool):
+            last = self.settings.value("updates/last_check", 0.0, type=float)
+            if time.time() - last > UPDATE_INTERVAL_S:
+                QTimer.singleShot(2500, lambda: self.check_updates(manual=False))
 
     # ----- frame -----
 
-    def _build_header(self) -> QWidget:
+    def _build_toolbar(self) -> QWidget:
         bar = QFrame()
-        bar.setObjectName("Header")
+        bar.setObjectName("Toolbar")
         lay = QHBoxLayout(bar)
-        lay.setContentsMargins(26, 14, 26, 14)
+        lay.setContentsMargins(16, 10, 16, 10)
+        lay.setSpacing(10)
         logo = QLabel()
-        logo.setPixmap(theme.icon_pixmap(40))
+        logo.setPixmap(theme.icon_pixmap(26))
         lay.addWidget(logo)
-        lay.addSpacing(10)
-        names = QVBoxLayout()
-        names.setSpacing(0)
-        names.addWidget(label(APP_SHORT, "Brand"))
-        names.addWidget(label("By FastAli", "BrandSub"))
-        lay.addLayout(names)
+        lay.addWidget(label(APP_SHORT, "AppName"))
+        lay.addWidget(label("By FastAli", "AppSub"))
         lay.addStretch(1)
-        about = QPushButton("About")
-        about.setObjectName("Secondary")
-        about.setCursor(Qt.PointingHandCursor)
+        self.open_button = Button("Open Video…", "secondary")
+        self.open_button.setToolTip("Open a video (Ctrl+O / ⌘O)")
+        self.open_button.clicked.connect(self._open_dialog)
+        about = Button("About", "ghost")
         about.clicked.connect(self._show_about)
+        lay.addWidget(self.open_button)
         lay.addWidget(about)
         return bar
 
-    def _build_footer(self) -> QWidget:
+    def _build_statusbar(self) -> QWidget:
         bar = QFrame()
-        bar.setObjectName("Footer")
+        bar.setObjectName("StatusBar")
         lay = QHBoxLayout(bar)
-        lay.setContentsMargins(26, 10, 26, 10)
-        lay.addWidget(label(CREDIT_LINE, "Credit"))
-        lay.addWidget(label(f"·  {APP_NAME} v{VERSION}", "Faint"))
+        lay.setContentsMargins(16, 6, 12, 6)
+        lay.setSpacing(10)
+        lay.addWidget(label(CREDIT_LINE, "Faint"))
         lay.addStretch(1)
-        lay.addWidget(label("Not affiliated with TikTok", "Faint"))
+        self.update_note = label("", "UpdateNote")
+        self.update_note.setVisible(False)
+        self.update_button = Button("Update…", "ghost")
+        self.update_button.setVisible(False)
+        self.update_button.clicked.connect(self._open_update_dialog)
+        lay.addWidget(self.update_note)
+        lay.addWidget(self.update_button)
+        tools = label(f"{tool_summary()}  ·  v{VERSION}  ·  Not affiliated with TikTok", "Faint")
+        lay.addWidget(tools)
         return bar
 
-    @staticmethod
-    def _scroll(content: QWidget) -> QScrollArea:
-        area = QScrollArea()
-        area.setWidgetResizable(True)
-        area.setFrameShape(QFrame.NoFrame)
-        area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        area.setWidget(content)
-        return area
+    def _shortcuts(self) -> None:
+        QShortcut(QKeySequence.Open, self, activated=self._open_dialog)
+        QShortcut(QKeySequence(Qt.CTRL | Qt.Key_Return), self, activated=self.start_processing)
+        QShortcut(QKeySequence(Qt.CTRL | Qt.Key_Enter), self, activated=self.start_processing)
+        QShortcut(QKeySequence(Qt.Key_Escape), self, activated=self.cancel_processing)
+        QShortcut(QKeySequence.New, self, activated=self._new_export)
 
-    # ----- start -----
+    # ----- empty -----
 
-    def _build_start(self) -> QWidget:
+    def _build_empty(self) -> QWidget:
         page = QWidget()
-        outer = QVBoxLayout(page)
-        outer.setContentsMargins(40, 30, 40, 30)
-        col = QVBoxLayout()
-        col.setSpacing(14)
-        eyebrow = label("FOR GAMING CLIPS", "Eyebrow")
-        eyebrow.setStyleSheet(f"color: {theme.ACCENT_2}; font-size: 12px; font-weight: 800; letter-spacing: 2px;")
-        col.addWidget(eyebrow, 0, Qt.AlignHCenter)
-        h1 = label("Upload your gameplay in full HD", "H1")
-        h1.setAlignment(Qt.AlignCenter)
-        col.addWidget(h1)
-        sub = label("Drop a clip. CrispClip checks it, fixes stutter, and makes a 1080p file that keeps its "
-                    "quality on TikTok, the same recipe as your 'check 2' upload.", "Muted", wrap=True)
-        sub.setAlignment(Qt.AlignCenter)
-        sub.setStyleSheet(f"color: {theme.MUTED}; font-size: 15px;")
-        col.addWidget(sub)
-        col.addSpacing(10)
-        self.drop = DropZone()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(40, 36, 40, 36)
+        lay.addStretch(1)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        self.drop = DropArea()
+        self.drop.setMaximumSize(720, 400)
         self.drop.fileChosen.connect(self.open_video)
-        col.addWidget(self.drop, 1)
-        chips = QHBoxLayout()
-        chips.setSpacing(10)
-        chips.addStretch(1)
-        for text in ("1080p · up to 60 fps", "Smart quality warnings", "Stutter fix", "HD upload patch",
-                     "Checks every result"):
-            chips.addWidget(label(text, "Chip"))
-        chips.addStretch(1)
-        col.addLayout(chips)
+        row.addWidget(self.drop, 4)
+        row.addStretch(1)
+        lay.addLayout(row, 4)
+        lay.addSpacing(14)
+        hint = label(f"Exports  {MAX_QUALITY.summary}", "Faint")
+        hint.setAlignment(Qt.AlignCenter)
+        lay.addWidget(hint)
         self.tool_warning = label("", wrap=True)
         self.tool_warning.setAlignment(Qt.AlignCenter)
-        self.tool_warning.setStyleSheet(f"color: {theme.LEVEL_COLORS['problem']}; font-weight: 600;")
+        self.tool_warning.setStyleSheet(f"color: {theme.LEVEL_COLORS['problem']};")
         self.tool_warning.setVisible(False)
-        col.addWidget(self.tool_warning)
+        lay.addWidget(self.tool_warning)
         if not (find_tool("ffmpeg") and find_tool("ffprobe")):
-            self.tool_warning.setText("FFmpeg is missing, so videos can't be processed. Download CrispClip again "
-                                      "from the official release.")
+            self.tool_warning.setText("FFmpeg with H.264 support wasn't found, so videos can't be exported. "
+                                      "Reinstall CrispClip to restore its built-in copy.")
             self.tool_warning.setVisible(True)
-
-        wrap = QHBoxLayout()
-        wrap.addStretch(1)
-        holder = QWidget()
-        holder.setMaximumWidth(820)
-        holder.setLayout(col)
-        wrap.addWidget(holder, 6)
-        wrap.addStretch(1)
-        outer.addLayout(wrap, 1)
+        lay.addStretch(1)
         return page
 
-    # ----- checking -----
+    def _open_dialog(self) -> None:
+        if self.busy:
+            return
+        path = choose_video(self)
+        if path:
+            self.open_video(path)
 
-    def _build_loading(self) -> QWidget:
+    def _new_export(self) -> None:
+        if not self.busy:
+            self.stack.fade_to(self.empty_page)
+
+    # ----- analyzing -----
+
+    def _build_analyzing(self) -> QWidget:
         page = QWidget()
         lay = QVBoxLayout(page)
         lay.setAlignment(Qt.AlignCenter)
-        box, inner = card()
-        box.setFixedWidth(520)
-        shadow(box)
-        inner.setSpacing(12)
-        inner.addWidget(label("Checking your video…", "H2"))
-        self.loading_name = label("", "Muted", wrap=True)
-        inner.addWidget(self.loading_name)
+        box, inner = panel(22, 10)
+        box.setFixedWidth(460)
+        self.analyzing_title = label("Analyzing", "PanelTitle")
+        inner.addWidget(self.analyzing_title)
         bar = QProgressBar()
         bar.setRange(0, 0)
         bar.setTextVisible(False)
+        bar.setAccessibleName("Analyzing video")
         inner.addWidget(bar)
-        inner.addWidget(label("Reading the format, measuring frame timing and testing real detail.", "Faint", wrap=True))
+        inner.addWidget(label("Reading the format, measuring frame timing and checking detail.", "Muted", wrap=True))
         lay.addWidget(box, 0, Qt.AlignCenter)
         return page
 
@@ -244,11 +438,12 @@ class MainWindow(QMainWindow):
         if self.busy:
             return
         if not (find_tool("ffmpeg") and find_tool("ffprobe")):
-            QMessageBox.critical(self, APP_NAME, "FFmpeg is missing, so this video can't be processed.")
+            QMessageBox.critical(self, APP_NAME, "FFmpeg with H.264 support wasn't found, so this video can't be "
+                                                 "exported. Reinstall CrispClip.")
             return
         self.busy = True
-        self.loading_name.setText(os.path.basename(path))
-        self.stack.setCurrentWidget(self.loading_page)
+        self.analyzing_title.setText(f"Analyzing {os.path.basename(path)}")
+        self.stack.fade_to(self.analyzing_page)
         thumb_dir = tempfile.mkdtemp(prefix="thumb_", dir=self.workdir)
 
         def work():
@@ -261,8 +456,8 @@ class MainWindow(QMainWindow):
 
     def _on_analyze_failed(self, message: str) -> None:
         self.busy = False
-        self.stack.setCurrentWidget(self.start_page)
-        QMessageBox.warning(self, APP_NAME, f"This video can't be used.\n\n{message}")
+        self.stack.fade_to(self.empty_page)
+        QMessageBox.warning(self, APP_NAME, f"This video can't be opened.\n\n{message}")
 
     def _on_analyzed(self, analysis: pipeline.Analysis) -> None:
         self.busy = False
@@ -270,195 +465,150 @@ class MainWindow(QMainWindow):
         if not self.out_dir or not os.path.isdir(self.out_dir):
             self.out_dir = os.path.dirname(os.path.abspath(analysis.info.path))
         self._build_review()
-        self.stack.setCurrentWidget(self.review_page)
+        self.stack.fade_to(self.review_page)
 
     # ----- review -----
+
+    def _replace_page(self, attr: str) -> QWidget:
+        old = getattr(self, attr)
+        new = QWidget()
+        self.stack.insertWidget(self.stack.indexOf(old), new)
+        self.stack.removeWidget(old)
+        old.deleteLater()
+        setattr(self, attr, new)
+        return new
 
     def _build_review(self) -> None:
         a = self.analysis
         info = a.info
-        old = self.review_page
-        self.review_page = QWidget()
-        self.stack.insertWidget(self.stack.indexOf(old), self.review_page)
-        self.stack.removeWidget(old)
-        old.deleteLater()
+        plan = a.plan()
+        page = self._replace_page("review_page")
 
         content = QWidget()
         row = QHBoxLayout(content)
-        row.setContentsMargins(30, 26, 30, 26)
-        row.setSpacing(22)
+        row.setContentsMargins(20, 18, 20, 18)
+        row.setSpacing(16)
 
         left = QVBoxLayout()
-        left.setSpacing(18)
+        left.setSpacing(16)
 
-        # File summary
-        fcard, flay = card()
+        src, slay = panel()
+        slay.addLayout(panel_header("Source", os.path.basename(info.path)))
         top = QHBoxLayout()
-        top.setSpacing(18)
+        top.setSpacing(16)
         thumb = QLabel()
-        thumb.setFixedSize(240, 135)
+        thumb.setFixedSize(288, 162)
+        thumb.setAccessibleName("Video preview")
         if a.thumb_path:
-            thumb.setPixmap(rounded_pixmap(a.thumb_path, 240, 135))
-        top.addWidget(thumb)
-        meta = QVBoxLayout()
-        meta.setSpacing(6)
-        meta.addWidget(label("YOUR VIDEO", "Eyebrow"))
-        name = label(os.path.basename(info.path), "H2", wrap=True)
-        meta.addWidget(name)
-        meta.addWidget(label(f"{fmt_time(info.duration)}  ·  {fmt_size(info.size_bytes)}  ·  {info.container.upper()}", "Muted"))
-        pills = QHBoxLayout()
-        pills.setSpacing(8)
-        pills.addWidget(Pill(info.resolution_label, theme.ACCENT_2))
-        pills.addWidget(Pill("Portrait" if info.is_portrait else "Landscape", theme.MUTED))
-        if a.timing and a.timing.frames > 2:
-            steady = a.timing.is_steady
-            pills.addWidget(Pill("Steady frames" if steady else "Stutter found",
-                                 theme.LEVEL_COLORS["good" if steady else "warning"]))
-        pills.addStretch(1)
-        meta.addLayout(pills)
-        meta.addStretch(1)
-        top.addLayout(meta, 1)
-        flay.addLayout(top)
-
-        grid = QGridLayout()
-        grid.setSpacing(12)
+            thumb.setPixmap(rounded_pixmap(a.thumb_path, 288, 162))
+        top.addWidget(thumb, 0, Qt.AlignTop)
         timing = a.timing
-        fps_note, fps_color = "", None
+        rate = fmt_fps(info.avg_fps)
         if timing and timing.frames > 2:
-            if timing.is_steady:
-                fps_note, fps_color = "Even frame timing", theme.LEVEL_COLORS["good"]
-            else:
-                fps_note, fps_color = f"{timing.uneven_gaps:,} uneven frames", theme.LEVEL_COLORS["warning"]
-        color_value = "HDR" if info.is_hdr else f"SDR {info.bit_depth}-bit"
-        color_note = {"smpte2084": "HDR10 / Dolby Vision", "arib-std-b67": "HLG"}.get(info.color_transfer,
-                                                                                    info.color_primaries or "Standard")
-        sound_value = f"{info.acodec.upper()} {'stereo' if info.channels == 2 else ('mono' if info.channels == 1 else f'{info.channels} ch')}" \
-            if info.has_audio else "No sound"
-        sound_note = (f"{info.sample_rate / 1000:g} kHz" + (f" · {info.audio_bitrate // 1000} kbps" if info.audio_bitrate else "")) \
-            if info.has_audio else "A silent track will be added"
-        tiles = [
-            ("Resolution", f"{info.width}×{info.height}", info.resolution_label, None),
-            ("Frame rate", fmt_fps(info.avg_fps), fps_note, fps_color),
-            ("Bitrate", fmt_mbps(info.video_bitrate), f"{info.vcodec.upper()} {info.vprofile}".strip(), None),
-            ("Length", fmt_time(info.duration), fmt_size(info.size_bytes), None),
-            ("Sound", sound_value, sound_note, None),
-            ("Color", color_value, color_note, None),
-        ]
-        for i, (cap, val, note, col) in enumerate(tiles):
-            grid.addWidget(StatTile(cap, val, note, col), i // 3, i % 3)
-        flay.addLayout(grid)
-        left.addWidget(fcard)
+            rate += ", steady" if timing.is_steady else f", uneven ({timing.uneven_gaps:,} frames off)"
+        color = "HDR (" + {"smpte2084": "PQ", "arib-std-b67": "HLG"}.get(info.color_transfer, "") + ")" if info.is_hdr \
+            else f"SDR, {info.bit_depth}-bit"
+        audio = (f"{info.acodec.upper()}, {'stereo' if info.channels == 2 else ('mono' if info.channels == 1 else f'{info.channels} ch')}, "
+                 f"{info.sample_rate / 1000:g} kHz" + (f", {info.audio_bitrate // 1000} kbps" if info.audio_bitrate else "")) \
+            if info.has_audio else "None"
+        top.addWidget(PropertyList([
+            ("Resolution", f"{info.width} × {info.height}  ({info.resolution_label}, "
+                           f"{'portrait' if info.is_portrait else 'landscape'})"),
+            ("Frame rate", rate),
+            ("Video", f"{info.vcodec.upper()} {info.vprofile}".strip() + f", {fmt_mbps(info.video_bitrate)}"),
+            ("Audio", audio),
+            ("Color", color),
+            ("Duration", fmt_time(info.duration)),
+            ("File size", fmt_size(info.size_bytes)),
+            ("Container", info.container.upper()),
+        ]), 1)
+        slay.addLayout(top)
+        left.addWidget(src)
 
-        # Findings
-        self.findings_card, self.findings_layout = card()
-        left.addWidget(self.findings_card)
+        findings = a.findings()
+        counts = {lvl: sum(1 for f in findings if f.level == lvl) for lvl in theme.LEVEL_COLORS}
+        words = {"problem": ("problem", "problems"), "warning": ("warning", "warnings"),
+                 "info": ("note", "notes"), "good": ("passed", "passed")}
+        summary = "  ·  ".join(f"{counts[l]} {words[l][0] if counts[l] == 1 else words[l][1]}"
+                               for l in ("problem", "warning", "info", "good") if counts[l])
+        ana, alay = panel(spacing=0)
+        alay.addLayout(panel_header("Analysis", summary))
+        alay.addSpacing(4)
+        for i, f in enumerate(findings):
+            if i:
+                alay.addWidget(separator())
+            alay.addWidget(IssueRow(f.level, f.title, f.detail, f.fix))
+        left.addWidget(ana)
         left.addStretch(1)
         row.addLayout(left, 1)
 
-        # Right column
         right_box = QWidget()
-        right_box.setFixedWidth(400)
+        right_box.setFixedWidth(340)
         right = QVBoxLayout(right_box)
         right.setContentsMargins(0, 0, 0, 0)
         right.setSpacing(16)
-        pcard, play = card()
-        play.addWidget(label("Choose quality", "H2"))
-        self.preset_cards = {}
-        badges = {"max": "check 2", "balanced": "check 3"}
-        for preset in PRESETS:
-            pc = PresetCard(preset.key, preset.name, preset.tagline, preset.description, badges.get(preset.key, ""))
-            pc.clicked.connect(self._select_preset)
-            play.addWidget(pc)
-            self.preset_cards[preset.key] = pc
+        out, olay = panel()
+        olay.addLayout(panel_header("Output", MAX_QUALITY.name))
+        olay.addWidget(PropertyList([
+            ("Format", "MP4 (H.264 + AAC)"),
+            ("Resolution", f"{plan.width} × {plan.height}"),
+            ("Frame rate", f"{plan.fps} fps, constant"),
+            ("Video", f"{plan.video_kbps / 1000:g} Mbps, two-pass"),
+            ("Audio", f"AAC {plan.audio_kbps} kbps, 48 kHz stereo"),
+            ("HD upload patch", "On"),
+            ("Estimated size", fmt_size(plan.est_bytes)),
+            ("Viewer speed", f"about {plan.viewer_mbps} Mbps"),
+        ], key_width=110))
+        right.addWidget(out)
 
-        plan_box = QFrame()
-        plan_box.setObjectName("SubCard")
-        pb = QVBoxLayout(plan_box)
-        pb.setContentsMargins(16, 14, 16, 14)
-        pb.setSpacing(4)
-        pb.addWidget(label("YOUR HD FILE", "Eyebrow"))
-        self.plan_value = label("", "H3", wrap=True)
-        self.plan_note = label("", "Muted", wrap=True)
-        pb.addWidget(self.plan_value)
-        pb.addWidget(self.plan_note)
-        play.addWidget(plan_box)
-        right.addWidget(pcard)
-
-        ocard, olay = card(spacing=10)
-        olay.addWidget(label("Save to", "H3"))
-        orow = QHBoxLayout()
-        self.out_label = label("", "Muted")
-        self.out_label.setToolTip(self.out_dir)
-        orow.addWidget(self.out_label, 1)
-        change = QPushButton("Change")
-        change.setObjectName("Secondary")
-        change.setCursor(Qt.PointingHandCursor)
+        dest, dlay = panel(spacing=10)
+        dlay.addLayout(panel_header("Save To"))
+        drow = QHBoxLayout()
+        drow.setSpacing(8)
+        self.path_field = QLineEdit(self.out_dir)
+        self.path_field.setObjectName("Path")
+        self.path_field.setReadOnly(True)
+        self.path_field.setAccessibleName("Output folder")
+        self.path_field.setCursorPosition(0)
+        drow.addWidget(self.path_field, 1)
+        change = Button("Choose…", "secondary")
         change.clicked.connect(self._choose_out_dir)
-        orow.addWidget(change)
-        olay.addLayout(orow)
-        self.keep_normal = QCheckBox("Also save a normal copy (for Instagram, YouTube…)")
-        olay.addWidget(self.keep_normal)
-        right.addWidget(ocard)
+        drow.addWidget(change)
+        dlay.addLayout(drow)
+        self.name_note = label("", "Faint")
+        dlay.addWidget(self.name_note)
+        self.keep_normal = QCheckBox("Also save an unpatched copy")
+        self.keep_normal.setToolTip("A normal MP4 for Instagram, YouTube or editing")
+        dlay.addWidget(self.keep_normal)
+        right.addWidget(dest)
 
-        self.go_button = QPushButton("Make HD video")
-        self.go_button.setObjectName("Primary")
-        self.go_button.setCursor(Qt.PointingHandCursor)
+        self.go_button = Button("Start Export", "primary", large=True)
+        self.go_button.setToolTip("Start (Ctrl+Enter / ⌘↩)")
         self.go_button.clicked.connect(self.start_processing)
         right.addWidget(self.go_button)
-        another = QPushButton("Choose another video")
-        another.setObjectName("Link")
-        another.setCursor(Qt.PointingHandCursor)
-        another.clicked.connect(lambda: self.stack.setCurrentWidget(self.start_page))
-        right.addWidget(another, 0, Qt.AlignHCenter)
+        other = Button("Choose a Different Video", "ghost")
+        other.clicked.connect(self._open_dialog)
+        right.addWidget(other)
         right.addStretch(1)
         row.addWidget(right_box, 0, Qt.AlignTop)
 
-        page_lay = QVBoxLayout(self.review_page)
-        page_lay.setContentsMargins(0, 0, 0, 0)
-        page_lay.addWidget(self._scroll(content))
-        self._update_out_label()
-        self._select_preset(self.preset.key)
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(scroll(content))
+        self._update_name_note()
 
-    def _select_preset(self, key: str) -> None:
-        self.preset = next(p for p in PRESETS if p.key == key)
-        for k, pc in self.preset_cards.items():
-            pc.set_selected(k == key)
-        plan = self.analysis.plan(self.preset)
-        self.plan_value.setText(f"{plan.width}×{plan.height}  ·  {plan.fps} fps  ·  {plan.video_kbps / 1000:g} Mbps")
-        self.plan_note.setText(f"About {fmt_size(plan.est_bytes)}  ·  H.264 + AAC  ·  viewers need about "
-                               f"{plan.viewer_mbps} Mbps internet")
-        self._fill_findings()
-
-    def _fill_findings(self) -> None:
-        lay = self.findings_layout
-        clear_layout(lay)
-        findings = self.analysis.findings(self.preset)
-        head = QHBoxLayout()
-        head.addWidget(label("What we found", "H2"))
-        head.addStretch(1)
-        counts = {lvl: sum(1 for f in findings if f.level == lvl) for lvl in theme.LEVEL_COLORS}
-        words = {"problem": ("problem", "problems"), "warning": ("warning", "warnings"),
-                 "info": ("note", "notes"), "good": ("good", "good")}
-        for lvl in ("problem", "warning", "info", "good"):
-            if counts[lvl]:
-                one, many = words[lvl]
-                head.addWidget(Pill(f"{counts[lvl]} {one if counts[lvl] == 1 else many}", theme.LEVEL_COLORS[lvl]))
-        lay.addLayout(head)
-        lay.addWidget(label("Things that can lower quality after upload, and what CrispClip does about them.",
-                            "Muted", wrap=True))
-        for f in findings:
-            lay.addWidget(FindingRow(f.level, f.title, f.detail, f.fix))
+    def _update_name_note(self) -> None:
+        name = os.path.basename(pipeline.unique_path(self.out_dir))
+        self.name_note.setText(f"Saves as {name}")
 
     def _choose_out_dir(self) -> None:
-        path = QFileDialog.getExistingDirectory(self, "Save HD videos to", self.out_dir or os.path.expanduser("~"))
+        path = QFileDialog.getExistingDirectory(self, "Save To", self.out_dir or os.path.expanduser("~"))
         if path:
             self.out_dir = path
-            self._update_out_label()
-
-    def _update_out_label(self) -> None:
-        metrics = QFontMetrics(self.out_label.font())
-        self.out_label.setText(metrics.elidedText(self.out_dir or "", Qt.ElideMiddle, 250))
-        self.out_label.setToolTip(self.out_dir)
+            self.settings.setValue("output/folder", path)
+            self.path_field.setText(path)
+            self.path_field.setCursorPosition(0)
+            self._update_name_note()
 
     # ----- working -----
 
@@ -466,78 +616,77 @@ class MainWindow(QMainWindow):
         page = QWidget()
         lay = QVBoxLayout(page)
         lay.setAlignment(Qt.AlignCenter)
-        box, inner = card(margins=28, spacing=14)
-        box.setFixedWidth(640)
-        shadow(box)
+        box, inner = panel(22, 12)
+        box.setFixedWidth(560)
         top = QHBoxLayout()
         top.setSpacing(14)
         self.work_thumb = QLabel()
-        self.work_thumb.setFixedSize(112, 63)
+        self.work_thumb.setFixedSize(96, 54)
         top.addWidget(self.work_thumb)
         names = QVBoxLayout()
         names.setSpacing(2)
-        self.work_title = label("Making your HD video", "H2")
-        self.work_file = label("", "Muted", wrap=True)
-        names.addWidget(self.work_title)
+        names.addWidget(label("Exporting", "PageTitle"))
+        self.work_file = label("", "Muted")
         names.addWidget(self.work_file)
         top.addLayout(names, 1)
         inner.addLayout(top)
-        inner.addSpacing(6)
-        self.stage_label = label("", "H3")
+        inner.addSpacing(4)
+        self.stage_label = label("", "Strong")
         inner.addWidget(self.stage_label)
-        self.progress = QProgressBar()
-        self.progress.setRange(0, 1000)
-        self.progress.setTextVisible(False)
+        self.progress = SmoothProgress()
+        self.progress.setAccessibleName("Export progress")
         inner.addWidget(self.progress)
         prow = QHBoxLayout()
-        self.percent_label = label("0%", "StatValue")
-        self.eta_label = label("", "Muted")
+        self.percent_label = label("0%", "Percent")
+        self.time_label = label("", "Muted")
         prow.addWidget(self.percent_label)
         prow.addStretch(1)
-        prow.addWidget(self.eta_label)
+        prow.addWidget(self.time_label)
         inner.addLayout(prow)
-        inner.addSpacing(4)
-        self.step_rows = {"check": StepRow("Checked your video")}
+        inner.addWidget(separator())
+        self.step_rows = {"check": StepRow("Analyze source")}
         inner.addWidget(self.step_rows["check"])
         for key, text, _ in pipeline.STAGES:
             self.step_rows[key] = StepRow(text)
             inner.addWidget(self.step_rows[key])
         inner.addSpacing(6)
-        hint = label("Two passes give the best quality for the file size. You can keep using your computer.",
-                     "Faint", wrap=True)
-        inner.addWidget(hint)
-        cancel = QPushButton("Cancel")
-        cancel.setObjectName("Danger")
-        cancel.setCursor(Qt.PointingHandCursor)
+        brow = QHBoxLayout()
+        brow.addWidget(label("You can keep using your computer while this runs.", "Faint"))
+        brow.addStretch(1)
+        cancel = Button("Cancel", "danger")
+        cancel.setToolTip("Cancel (Esc)")
         cancel.clicked.connect(self.cancel_processing)
-        inner.addWidget(cancel, 0, Qt.AlignRight)
+        brow.addWidget(cancel)
+        inner.addLayout(brow)
         lay.addWidget(box, 0, Qt.AlignCenter)
         return page
 
     def start_processing(self) -> None:
-        if self.busy or not self.analysis:
+        if self.busy or not self.analysis or self.stack.currentWidget() is not self.review_page:
             return
         if not os.access(self.out_dir, os.W_OK):
             QMessageBox.warning(self, APP_NAME, "CrispClip can't save to that folder. Choose another one.")
             return
         self.busy = True
         a = self.analysis
-        self.work_file.setText(f"{os.path.basename(a.info.path)}  →  {self.preset.name}")
+        self.work_file.setText(os.path.basename(a.info.path))
         if a.thumb_path:
-            self.work_thumb.setPixmap(rounded_pixmap(a.thumb_path, 112, 63, 8))
-        self.progress.setValue(0)
+            self.work_thumb.setPixmap(rounded_pixmap(a.thumb_path, 96, 54, 5))
+        self.progress.reset_to_zero()
         self.percent_label.setText("0%")
-        self.eta_label.setText("Starting…")
+        self.time_label.setText("Starting…")
         for key, row in self.step_rows.items():
             row.set_state("done" if key == "check" else "pending")
-        self.stack.setCurrentWidget(self.working_page)
+        self.stack.fade_to(self.working_page)
         self.cancel_event = threading.Event()
-        preset, out_dir, keep = self.preset, self.out_dir, self.keep_normal.isChecked()
-        cancel = self.cancel_event
+        self.work_started = time.monotonic()
+        self.last_eta = None
+        self.elapsed_timer.start()
+        out_dir, keep, cancel = self.out_dir, self.keep_normal.isChecked(), self.cancel_event
 
         def work():
             try:
-                result = pipeline.process(a, preset, out_dir, keep,
+                result = pipeline.process(a, MAX_QUALITY, out_dir, keep,
                                           on_stage=self.bridge.stage.emit,
                                           on_progress=self.bridge.progress.emit,
                                           cancel=cancel)
@@ -550,12 +699,19 @@ class MainWindow(QMainWindow):
         threading.Thread(target=work, daemon=True).start()
 
     def cancel_processing(self) -> None:
-        if self.cancel_event:
+        if self.busy and self.cancel_event and self.stack.currentWidget() is self.working_page:
             self.cancel_event.set()
-            self.stage_label.setText("Stopping…")
+            self.stage_label.setText("Cancelling…")
+
+    def _tick(self) -> None:
+        elapsed = time.monotonic() - self.work_started
+        text = f"Elapsed {fmt_time(elapsed)}"
+        if self.last_eta is not None:
+            text += f"  ·  about {fmt_time(self.last_eta)} left" if self.last_eta >= 1 else "  ·  almost done"
+        self.time_label.setText(text)
 
     def _on_stage(self, key: str, text: str) -> None:
-        self.stage_label.setText(text + "…")
+        self.stage_label.setText(text)
         seen = False
         for k, row in self.step_rows.items():
             if k == key:
@@ -567,188 +723,190 @@ class MainWindow(QMainWindow):
                 row.set_state("pending")
 
     def _on_progress(self, frac: float, eta) -> None:
-        self.progress.setValue(int(frac * 1000))
+        self.progress.glide_to(int(frac * 1000))
         self.percent_label.setText(f"{int(frac * 100)}%")
-        if eta is not None:
-            self.eta_label.setText(f"About {fmt_time(eta)} left" if eta >= 1 else "Almost done")
+        self.last_eta = eta
+        self._tick()
+
+    def _stop_work(self) -> None:
+        self.busy = False
+        self.elapsed_timer.stop()
 
     def _on_cancelled(self) -> None:
-        self.busy = False
-        self.stack.setCurrentWidget(self.review_page)
+        self._stop_work()
+        self.stack.fade_to(self.review_page)
+        self._update_name_note()
 
     def _on_failed(self, message: str) -> None:
-        self.busy = False
-        self.stack.setCurrentWidget(self.review_page)
-        QMessageBox.warning(self, APP_NAME, f"Something went wrong while making the HD video.\n\n{message}")
+        self._stop_work()
+        self.stack.fade_to(self.review_page)
+        QMessageBox.warning(self, APP_NAME, f"The export didn't finish.\n\n{message}")
 
     # ----- done -----
 
     def _on_finished(self, result: pipeline.Result) -> None:
-        self.busy = False
+        self._stop_work()
         for row in self.step_rows.values():
             row.set_state("done")
+        self.progress.glide_to(1000)
         self._build_done(result)
-        self.stack.setCurrentWidget(self.done_page)
+        QTimer.singleShot(250, lambda: self.stack.fade_to(self.done_page))
 
     def _build_done(self, result: pipeline.Result) -> None:
-        old = self.done_page
-        self.done_page = QWidget()
-        self.stack.insertWidget(self.stack.indexOf(old), self.done_page)
-        self.stack.removeWidget(old)
-        old.deleteLater()
-
+        page = self._replace_page("done_page")
         info = self.analysis.info
         out = result.out_info
         content = QWidget()
         col = QVBoxLayout(content)
-        col.setContentsMargins(30, 26, 30, 26)
-        col.setSpacing(18)
+        col.setContentsMargins(20, 18, 20, 18)
+        col.setSpacing(16)
 
-        banner, blay = card(margins=26)
-        top = QHBoxLayout()
-        top.setSpacing(18)
-        level = "good" if result.all_ok else "warning"
-        top.addWidget(Badge(level, 56), 0, Qt.AlignTop)
-        text = QVBoxLayout()
-        text.setSpacing(4)
-        text.addWidget(label("Your HD video is ready" if result.all_ok else "Finished, with warnings", "H1"))
-        text.addWidget(label(result.output_path, "Muted", wrap=True, selectable=True))
-        took = f"Made in {fmt_time(result.seconds)}"
+        head, hlay = panel(18, 10)
+        trow = QHBoxLayout()
+        trow.setSpacing(10)
+        trow.addWidget(StatusIcon("good" if result.all_ok else "warning", 20))
+        trow.addWidget(label("Export complete" if result.all_ok else "Export finished with warnings", "PageTitle"))
+        trow.addStretch(1)
+        trow.addWidget(label(f"Took {fmt_time(result.seconds)}", "Muted"))
+        hlay.addLayout(trow)
+        path = label(result.output_path, "Muted", selectable=True)
+        hlay.addWidget(path)
         if result.normal_copy_path:
-            took += f"  ·  Normal copy saved as {os.path.basename(result.normal_copy_path)}"
-        text.addWidget(label(took, "Faint"))
-        top.addLayout(text, 1)
-        blay.addLayout(top)
-        buttons = QHBoxLayout()
-        buttons.setSpacing(10)
-        show = QPushButton("Show in Finder" if IS_MAC else ("Show in Explorer" if IS_WINDOWS else "Open folder"))
-        show.setObjectName("Primary")
-        show.setStyleSheet("padding: 11px 20px; font-size: 14px;")
-        show.clicked.connect(lambda: show_in_folder(result.output_path))
-        studio = QPushButton("Open TikTok Studio")
-        studio.setObjectName("Secondary")
+            hlay.addWidget(label(f"Unpatched copy: {result.normal_copy_path}", "Faint", selectable=True))
+        brow = QHBoxLayout()
+        brow.setSpacing(8)
+        reveal = Button("Reveal in Finder" if IS_MAC else ("Show in Explorer" if IS_WINDOWS else "Open Folder"), "primary")
+        reveal.clicked.connect(lambda: show_in_folder(result.output_path))
+        studio = Button("Open TikTok Studio", "secondary")
         studio.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(TIKTOK_STUDIO_URL)))
-        again = QPushButton("Make another")
-        again.setObjectName("Secondary")
-        again.clicked.connect(lambda: self.stack.setCurrentWidget(self.start_page))
-        for b in (show, studio, again):
-            b.setCursor(Qt.PointingHandCursor)
-            buttons.addWidget(b)
-        buttons.addStretch(1)
-        blay.addLayout(buttons)
-        col.addWidget(banner)
+        again = Button("New Export", "ghost")
+        again.setToolTip("New export (Ctrl+N / ⌘N)")
+        again.clicked.connect(self._new_export)
+        for b in (reveal, studio, again):
+            brow.addWidget(b)
+        brow.addStretch(1)
+        hlay.addSpacing(4)
+        hlay.addLayout(brow)
+        col.addWidget(head)
 
         row = QHBoxLayout()
-        row.setSpacing(18)
+        row.setSpacing(16)
         left = QVBoxLayout()
-        left.setSpacing(18)
-        ccard, clay = card()
-        clay.addWidget(label("Before and after", "H2"))
-        plan = result.plan
+        left.setSpacing(16)
+        cmp_panel, clay = panel()
+        clay.addLayout(panel_header("Source and Output"))
         if out:
-            rows = [
-                ("Resolution", f"{info.width}×{info.height}", f"{out.width}×{out.height}"),
-                ("Frame rate", fmt_fps(info.avg_fps) + ("" if not self.analysis.timing or self.analysis.timing.is_steady
-                                                        else " (uneven)"), f"{fmt_fps(out.avg_fps)} (steady)"),
-                ("Video", f"{info.vcodec.upper()} · {fmt_mbps(info.video_bitrate)}", f"H.264 · {fmt_mbps(out.video_bitrate)}"),
-                ("Sound", f"{info.acodec.upper() or 'None'}", f"AAC stereo · {out.sample_rate / 1000:g} kHz"),
+            steady = not self.analysis.timing or self.analysis.timing.is_steady
+            clay.addWidget(CompareTable([
+                ("Resolution", f"{info.width} × {info.height}", f"{out.width} × {out.height}"),
+                ("Frame rate", fmt_fps(info.avg_fps) + ("" if steady else ", uneven"), f"{fmt_fps(out.avg_fps)}, constant"),
+                ("Video", f"{info.vcodec.upper()}, {fmt_mbps(info.video_bitrate)}", f"H.264, {fmt_mbps(out.video_bitrate)}"),
+                ("Audio", info.acodec.upper() or "None", f"AAC, {out.sample_rate / 1000:g} kHz stereo"),
                 ("File size", fmt_size(info.size_bytes), fmt_size(out.size_bytes)),
-                ("TikTok gets", "Re-compressed copy", "This exact file"),
-            ]
-            clay.addWidget(CompareTable(rows))
-        else:
-            clay.addWidget(label(f"Planned: {plan.width}×{plan.height}, {plan.fps} fps", "Muted"))
-        left.addWidget(ccard)
-
-        vcard, vlay = card(spacing=10)
-        vlay.addWidget(label("Quality checks", "H2"))
-        for c in result.checks:
-            r = QHBoxLayout()
-            r.setSpacing(12)
-            r.addWidget(Badge("good" if c.ok else "problem", 22), 0, Qt.AlignTop)
-            t = QVBoxLayout()
-            t.setSpacing(1)
-            t.addWidget(label(c.title, "H3"))
-            t.addWidget(label(c.detail, "Muted", wrap=True))
-            r.addLayout(t, 1)
-            vlay.addLayout(r)
-        left.addWidget(vcard)
+                ("On TikTok", "Re-compressed by TikTok", "Served as uploaded"),
+            ]))
+        left.addWidget(cmp_panel)
+        ver, vlay = panel(spacing=0)
+        passed = sum(1 for c in result.checks if c.ok)
+        vlay.addLayout(panel_header("Verification", f"{passed} of {len(result.checks)} passed"))
+        vlay.addSpacing(4)
+        for i, c in enumerate(result.checks):
+            if i:
+                vlay.addWidget(separator())
+            vlay.addWidget(IssueRow("good" if c.ok else "problem", c.title, c.detail))
+        left.addWidget(ver)
         left.addStretch(1)
         row.addLayout(left, 1)
 
-        right = QVBoxLayout()
+        right_box = QWidget()
+        right_box.setFixedWidth(380)
+        right = QVBoxLayout(right_box)
         right.setContentsMargins(0, 0, 0, 0)
-        right.setSpacing(18)
-        ucard, ulay = card(spacing=12)
-        ulay.addWidget(label("Before you upload", "H2"))
+        right.setSpacing(16)
+        up, ulay = panel(spacing=0)
+        ulay.addLayout(panel_header("Upload Checklist"))
+        ulay.addSpacing(6)
         for i, (title, detail) in enumerate(checks_mod.UPLOAD_STEPS, start=1):
+            if i > 1:
+                ulay.addWidget(separator())
             r = QHBoxLayout()
-            r.setSpacing(12)
+            r.setContentsMargins(0, 10, 0, 10)
+            r.setSpacing(10)
             num = QLabel(str(i))
-            num.setFixedSize(26, 26)
+            num.setFixedSize(20, 20)
             num.setAlignment(Qt.AlignCenter)
-            num.setStyleSheet(f"background: {theme.ACCENT}; color: white; border-radius: 13px; font-weight: 800;")
+            num.setStyleSheet(f"border: 1px solid {theme.BORDER_2}; border-radius: 10px; color: {theme.TEXT_2};"
+                              "font-size: 11px; font-weight: 600;")
             r.addWidget(num, 0, Qt.AlignTop)
             t = QVBoxLayout()
-            t.setSpacing(1)
-            t.addWidget(label(title, "H3"))
+            t.setSpacing(2)
+            t.addWidget(label(title, "Strong", wrap=True))
             t.addWidget(label(detail, "Muted", wrap=True))
             r.addLayout(t, 1)
-            ulay.addLayout(r)
-        if plan.viewer_mbps >= 15:
-            note = label(f"Viewers need about {plan.viewer_mbps} Mbps internet to play this smoothly. If many of your "
-                         "viewers use slow mobile data, make a Balanced version too.", wrap=True)
-            note.setStyleSheet(f"color: {theme.LEVEL_COLORS['warning']}; font-weight: 600;")
-            ulay.addWidget(note)
-        right.addWidget(ucard)
-
-        rcard, rlay = card(spacing=10)
-        rcard.setStyleSheet(f"#Card {{ background: {theme.alpha(theme.LEVEL_COLORS['warning'], 15)}; border: 1px solid "
-                            f"{theme.alpha(theme.LEVEL_COLORS['warning'], 68)}; border-radius: 16px; }}")
-        rlay.addWidget(label("Know the risks", "H2"))
-        for title, detail in checks_mod.RISK_NOTES:
-            r = QHBoxLayout()
-            r.setSpacing(12)
-            r.addWidget(Badge("warning", 22), 0, Qt.AlignTop)
-            t = QVBoxLayout()
-            t.setSpacing(1)
-            t.addWidget(label(title, "H3"))
-            t.addWidget(label(detail, "Muted", wrap=True))
-            r.addLayout(t, 1)
-            rlay.addLayout(r)
-        right.addWidget(rcard)
+            holder = QWidget()
+            holder.setLayout(r)
+            holder.setAccessibleName(f"Step {i}: {title}. {detail}")
+            ulay.addWidget(holder)
+        right.addWidget(up)
         right.addStretch(1)
-        right_box = QWidget()
-        right_box.setFixedWidth(440)
-        right_box.setLayout(right)
         row.addWidget(right_box, 0, Qt.AlignTop)
         col.addLayout(row)
 
-        page_lay = QVBoxLayout(self.done_page)
-        page_lay.setContentsMargins(0, 0, 0, 0)
-        page_lay.addWidget(self._scroll(content))
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(scroll(content))
+
+    # ----- updates -----
+
+    def check_updates(self, manual: bool) -> None:
+        def work():
+            try:
+                info = updates.check()
+                if info:
+                    self.bridge.updateFound.emit(info, manual)
+                else:
+                    self.bridge.updateNone.emit(manual)
+            except Exception as exc:  # noqa: BLE001 - never interrupt the user for a failed background check
+                self.bridge.updateError.emit(str(exc), manual)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_update_found(self, info: updates.UpdateInfo, manual: bool) -> None:
+        self.settings.setValue("updates/last_check", time.time())
+        self.pending_update = info
+        if self.about:
+            self.about.update_status.setText(f"Version {info.version} is available.")
+        if not manual and self.settings.value("updates/skipped", "", type=str) == info.version:
+            return
+        self.update_note.setText(f"Version {info.version} is available")
+        self.update_note.setVisible(True)
+        self.update_button.setVisible(True)
+        if manual:
+            self._open_update_dialog()
+
+    def _on_update_none(self, manual: bool) -> None:
+        self.settings.setValue("updates/last_check", time.time())
+        if manual and self.about:
+            self.about.update_status.setText(f"You're up to date ({VERSION}).")
+
+    def _on_update_error(self, message: str, manual: bool) -> None:
+        if manual and self.about:
+            self.about.update_status.setText(message)
+
+    def _open_update_dialog(self) -> None:
+        if self.pending_update:
+            UpdateDialog(self.pending_update, self.settings, self).exec()
 
     # ----- misc -----
 
     def _show_about(self) -> None:
-        box = QMessageBox(self)
-        box.setWindowTitle(f"About {APP_NAME}")
-        box.setIconPixmap(theme.icon_pixmap(72))
-        box.setTextFormat(Qt.RichText)
-        box.setText(
-            f"<h2 style='margin:0'>{APP_NAME}</h2>"
-            f"<p>Version {VERSION}<br><b>{CREDIT_LINE}</b></p>"
-            "<p>Prepares gameplay clips for full-quality TikTok uploads: checks the video, fixes frame timing, "
-            "encodes 1080p H.264 and applies the open-source HD upload patch.</p>"
-            "<p style='color:#93A0B8'>Uses FFmpeg (" + ffmpeg_version() + ", GPL), "
-            "tiktok-lossless-upload (MIT) and Qt for Python (LGPL). See THIRD_PARTY_NOTICES.</p>"
-            "<p style='color:#93A0B8'>Not affiliated with or endorsed by TikTok. The HD patch may break TikTok's "
-            f"Terms of Service. Use at your own risk.</p><p>© 2026 {DEVELOPER}</p>")
-        box.exec()
+        self.about = AboutDialog(self)
+        self.about.exec()
+        self.about = None
 
     def closeEvent(self, event):
         if self.busy and self.cancel_event and not self.cancel_event.is_set():
-            answer = QMessageBox.question(self, APP_NAME, "A video is still being made. Stop and quit?")
+            answer = QMessageBox.question(self, APP_NAME, "An export is still running. Stop it and quit?")
             if answer != QMessageBox.Yes:
                 event.ignore()
                 return

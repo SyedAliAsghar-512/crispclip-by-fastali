@@ -34,11 +34,24 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-build.txt
 
       - name: Install build tools
         run: python -m pip install -r requirements-build.txt
 
-      - name: Download FFmpeg
+      # Reuse last week's FFmpeg download instead of fetching it on every build.
+      - name: Cache key for FFmpeg
+        id: week
+        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v4
+        with:
+          path: bin
+          key: ffmpeg-${{ matrix.target }}-${{ steps.week.outputs.week }}
+          restore-keys: ffmpeg-${{ matrix.target }}-
+
+      - name: Get FFmpeg (skipped when the cached copy works)
         run: python scripts/fetch_ffmpeg.py ${{ matrix.target }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -74,16 +87,30 @@ jobs:
     needs: build
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    env:
+      RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: release
           merge-multiple: true
-      - name: Create GitHub Release
+      # Downloads are published on the public repo that hosts the website, so anyone can install
+      # them while this source repo stays private. Needs a RELEASES_TOKEN secret: a fine-grained
+      # token with "Contents: read and write" on SyedAliAsghar-512/crispclip only.
+      - name: Publish to the public download repo
+        if: env.RELEASES_TOKEN != ''
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release/* \
+            --repo SyedAliAsghar-512/crispclip \
+            --title "CrispClip By FastAli $GITHUB_REF_NAME" \
+            --notes-file packaging/RELEASE_NOTES.md
+      - name: Keep a copy on this repo
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release create "$GITHUB_REF_NAME" release/* \
             --title "CrispClip By FastAli $GITHUB_REF_NAME" \
             --notes-file packaging/RELEASE_NOTES.md
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

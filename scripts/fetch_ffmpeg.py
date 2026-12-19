@@ -1,6 +1,8 @@
 """Download static FFmpeg + FFprobe (GPL builds with libx264) into ./bin for packaging.
 
-Usage: python scripts/fetch_ffmpeg.py windows-x64 | macos-arm64 | macos-x64
+Usage: python scripts/fetch_ffmpeg.py windows-x64 | macos-arm64 | macos-x64 [--force]
+
+Skips the download when ./bin already holds a working FFmpeg with libx264.
 
 Sources (both linked from ffmpeg.org/download.html):
   Windows: BtbN/FFmpeg-Builds GitHub releases (latest release-branch win64 GPL build)
@@ -102,8 +104,22 @@ def check() -> None:
     print("  libx264: yes  |  zscale (HDR to SDR): " + ("yes" if " zscale " in filters else "no"))
 
 
+def already_present() -> bool:
+    exe = ".exe" if os.name == "nt" else ""
+    if not all(os.path.isfile(os.path.join(BIN, n + exe)) for n in ("ffmpeg", "ffprobe")):
+        return False
+    try:
+        check()
+        return True
+    except (SystemExit, OSError, subprocess.SubprocessError, IndexError):
+        return False
+
+
 def main():
     target = sys.argv[1] if len(sys.argv) > 1 else ""
+    if "--force" not in sys.argv and already_present():
+        print("FFmpeg already in ./bin and working; skipping download (use --force to replace it).")
+        return
     if target == "windows-x64":
         windows()
     elif target == "macos-arm64":

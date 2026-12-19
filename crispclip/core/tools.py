@@ -1,4 +1,8 @@
-"""Locate and run the bundled FFmpeg tools on macOS and Windows."""
+"""Find a working FFmpeg once, and run it without console windows.
+
+Order: the copy bundled inside the app, then an FFmpeg already installed on the computer
+(only if it can encode H.264 with libx264). Nothing is ever downloaded or reinstalled.
+"""
 
 from __future__ import annotations
 
@@ -6,18 +10,28 @@ import os
 import shutil
 import subprocess
 import sys
+from dataclasses import dataclass
 from functools import lru_cache
 
 IS_WINDOWS = os.name == "nt"
 # Keep ffmpeg from flashing a console window on Windows.
 NO_WINDOW = subprocess.CREATE_NO_WINDOW if IS_WINDOWS else 0
+EXE = ".exe" if IS_WINDOWS else ""
 
 
 class ToolMissing(RuntimeError):
     pass
 
 
-def _search_dirs() -> list[str]:
+@dataclass(frozen=True)
+class ToolSet:
+    ffmpeg: str
+    ffprobe: str
+    source: str  # "built-in" or "installed"
+    version: str
+
+
+def _bundled_dirs() -> list[str]:
     dirs = []
     bundle = getattr(sys, "_MEIPASS", None)
     if bundle:
@@ -28,29 +42,92 @@ def _search_dirs() -> list[str]:
     return dirs
 
 
-@lru_cache(maxsize=None)
-def find_tool(name: str) -> str | None:
-    exe = name + (".exe" if IS_WINDOWS else "")
-    for d in _search_dirs():
-        candidate = os.path.join(d, exe)
-        if os.path.isfile(candidate):
-            return candidate
-    found = shutil.which(name)
+def _installed_dirs() -> list[str]:
+    dirs = []
+    found = shutil.which("ffmpeg")
     if found:
-        return found
-    # Apps opened from Finder get a short PATH without Homebrew's folders.
-    for d in ("/opt/homebrew/bin", "/usr/local/bin"):
-        candidate = os.path.join(d, exe)
-        if os.path.isfile(candidate):
-            return candidate
+        dirs.append(os.path.dirname(os.path.realpath(found)))
+        dirs.append(os.path.dirname(found))
+    if IS_WINDOWS:
+        env = os.environ.get
+        dirs += [
+            os.path.join(env("ProgramFiles", r"C:\Program Files"), "ffmpeg", "bin"),
+            r"C:\ffmpeg\bin",
+            os.path.join(env("ProgramData", r"C:\ProgramData"), "chocolatey", "bin"),
+            os.path.join(env("USERPROFILE", ""), "scoop", "shims"),
+            os.path.join(env("LOCALAPPDATA", ""), "Microsoft", "WinGet", "Links"),
+        ]
+    else:
+        # Apps opened from Finder get a short PATH without Homebrew's or MacPorts' folders.
+        dirs += ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin", "/usr/bin"]
+    seen, unique = set(), []
+    for d in dirs:
+        key = os.path.normcase(os.path.abspath(d)) if d else ""
+        if d and key not in seen:
+            seen.add(key)
+            unique.append(d)
+    return unique
+
+
+def _pair(directory: str) -> tuple[str, str] | None:
+    ffmpeg = os.path.join(directory, "ffmpeg" + EXE)
+    ffprobe = os.path.join(directory, "ffprobe" + EXE)
+    if os.path.isfile(ffmpeg) and os.path.isfile(ffprobe):
+        return ffmpeg, ffprobe
     return None
+
+
+def _quick(cmd: list[str]) -> str:
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                              timeout=20, creationflags=NO_WINDOW).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def _usable(ffmpeg: str) -> str | None:
+    """Return the version if this FFmpeg runs and has the libx264 encoder."""
+    if "libx264" not in _quick([ffmpeg, "-hide_banner", "-encoders"]):
+        return None
+    first = (_quick([ffmpeg, "-hide_banner", "-version"]).splitlines() or ["unknown"])[0]
+    return first.replace("ffmpeg version ", "").split(" Copyright")[0].strip() or "unknown"
+
+
+@lru_cache(maxsize=None)
+def toolset() -> ToolSet | None:
+    for source, dirs in (("built-in", _bundled_dirs()), ("installed", _installed_dirs())):
+        for d in dirs:
+            pair = _pair(d)
+            if pair:
+                version = _usable(pair[0])
+                if version:
+                    return ToolSet(pair[0], pair[1], source, version)
+    return None
+
+
+def find_tool(name: str) -> str | None:
+    ts = toolset()
+    if not ts:
+        return None
+    return {"ffmpeg": ts.ffmpeg, "ffprobe": ts.ffprobe}.get(name)
 
 
 def tool(name: str) -> str:
     path = find_tool(name)
     if not path:
-        raise ToolMissing(f"{name} was not found. Reinstall CrispClip, or install FFmpeg.")
+        raise ToolMissing("FFmpeg with H.264 support was not found. Reinstall CrispClip to restore its "
+                          "built-in copy.")
     return path
+
+
+def ffmpeg_version() -> str:
+    ts = toolset()
+    return ts.version if ts else "not found"
+
+
+def tool_summary() -> str:
+    ts = toolset()
+    return f"FFmpeg {ts.version} ({ts.source})" if ts else "FFmpeg not found"
 
 
 def run(cmd: list[str], timeout: float | None = None) -> subprocess.CompletedProcess:
@@ -86,12 +163,3 @@ def has_filter(name: str) -> bool:
     except Exception:
         return False
     return any(line.split()[1:2] == [name] for line in out.splitlines() if line.strip())
-
-
-@lru_cache(maxsize=None)
-def ffmpeg_version() -> str:
-    try:
-        first = run([tool("ffmpeg"), "-hide_banner", "-version"], timeout=30).stdout.splitlines()[0]
-        return first.replace("ffmpeg version ", "").split(" Copyright")[0]
-    except Exception:
-        return "unknown"

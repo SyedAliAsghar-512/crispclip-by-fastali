@@ -136,12 +136,11 @@ def review(info: MediaInfo, timing: FrameTiming | None, detail: float | None,
         add(Finding(WARNING, f"Large output (about {gb:.1f} GB)",
                     "Long videos take a long time to upload, and the HD step needs free memory "
                     "about three times the file size.",
-                    "Trim the clip, or choose Balanced."))
+                    "Trim the clip to the part you want to post."))
     if plan.viewer_mbps >= 15:
-        add(Finding(WARNING, f"Viewers need about {plan.viewer_mbps} Mbps internet",
-                    "TikTok will play this exact file and won't make smaller copies. Viewers on slow "
-                    "mobile data may see loading pauses and swipe away.",
-                    "If your viewers are mostly on mobile data, choose Balanced."))
+        add(Finding(INFO, f"Viewers need about {plan.viewer_mbps} Mbps internet",
+                    "TikTok plays this exact file and doesn't make smaller copies. Wi-Fi and 4G/5G play it "
+                    "smoothly; very slow mobile data may pause to load."))
     else:
         add(Finding(GOOD, f"Plays on about {plan.viewer_mbps} Mbps internet",
                     "Most 4G connections can play this without pauses."))
@@ -163,16 +162,4 @@ UPLOAD_STEPS = [
      "Use AirDrop, a USB cable or a cloud drive. WhatsApp, Telegram and Messenger shrink videos."),
     ("Turn on HD if you see it",
      "If TikTok shows a 'high-quality upload' or 'Upload HD' option, turn it on."),
-]
-
-RISK_NOTES = [
-    ("Against TikTok's rules",
-     "The HD patch changes the file so TikTok skips its own compression. This may break TikTok's Terms of "
-     "Service. Test on a second account first. You use it at your own risk."),
-    ("It can stop working",
-     "TikTok can change how uploads are processed at any time, and the patch may stop working."),
-    ("The file carries a tag",
-     "The open-source patcher writes a note into the file's details ('Patched by tiktok-lossless-upload')."),
-    ("Last moment of sound",
-     "The last 0.1 second of audio is replaced. The HD method needs this."),
 ]

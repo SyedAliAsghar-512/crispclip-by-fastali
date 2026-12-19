@@ -12,7 +12,7 @@ esac
 
 VERSION=$(python -c "import crispclip; print(crispclip.VERSION)")
 APP="dist/CrispClip By FastAli.app"
-NAME="CrispClip-By-FastAli-${VERSION}-macOS-${ARCH_LABEL}"
+NAME="CrispClip-macOS-${ARCH_LABEL}"  # fixed name: the website and updater link to it
 
 codesign --force --deep --sign - "$APP"
 codesign --verify --deep --strict "$APP"

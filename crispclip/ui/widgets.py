@@ -1,13 +1,14 @@
-"""Reusable building blocks for the CrispClip window."""
+"""Reusable building blocks: animated buttons, fading pages, smooth progress, panels."""
 
 from __future__ import annotations
 
 import os
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import (QFileDialog, QFrame, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout,
-                               QLabel, QSizePolicy, QVBoxLayout, QWidget)
+from PySide6.QtCore import (QEasingCurve, QPointF, QPropertyAnimation, QRectF, QSize, Qt, QVariantAnimation,
+                            Signal)
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtWidgets import (QFileDialog, QFrame, QGraphicsOpacityEffect, QGridLayout, QHBoxLayout, QLabel,
+                               QProgressBar, QPushButton, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
 
 from . import theme
 
@@ -25,13 +26,20 @@ def label(text: str = "", name: str | None = None, wrap: bool = False, selectabl
     return lbl
 
 
-def card(name: str = "Card", margins: int = 22, spacing: int = 14) -> tuple[QFrame, QVBoxLayout]:
+def panel(margins: int = 16, spacing: int = 12) -> tuple[QFrame, QVBoxLayout]:
     frame = QFrame()
-    frame.setObjectName(name)
+    frame.setObjectName("Panel")
     lay = QVBoxLayout(frame)
     lay.setContentsMargins(margins, margins, margins, margins)
     lay.setSpacing(spacing)
     return frame, lay
+
+
+def separator() -> QFrame:
+    line = QFrame()
+    line.setObjectName("Separator")
+    line.setFrameShape(QFrame.NoFrame)
+    return line
 
 
 def clear_layout(layout) -> None:
@@ -43,271 +51,427 @@ def clear_layout(layout) -> None:
             clear_layout(item.layout())
 
 
-def shadow(widget: QWidget, blur: int = 40, alpha: int = 110) -> None:
-    effect = QGraphicsDropShadowEffect(widget)
-    effect.setBlurRadius(blur)
-    effect.setOffset(0, 10)
-    effect.setColor(QColor(0, 0, 0, alpha))
-    widget.setGraphicsEffect(effect)
+def choose_video(parent) -> str:
+    path, _ = QFileDialog.getOpenFileName(parent, "Open Video", os.path.expanduser("~"), VIDEO_FILTER)
+    return path
 
 
-class Badge(QLabel):
-    """A round colored icon for a finding level."""
+class Button(QPushButton):
+    """A flat button whose colors ease in and out on hover instead of switching instantly."""
 
-    def __init__(self, level: str, size: int = 26):
-        super().__init__(theme.LEVEL_GLYPHS[level])
-        color = theme.LEVEL_COLORS[level]
+    VARIANTS = {
+        #            base                 hover                pressed              text           border
+        "primary": (theme.ACCENT, theme.ACCENT_HOVER, theme.ACCENT_PRESS, "#FFFFFF", None),
+        "secondary": (theme.PANEL_2, theme.PANEL_3, "#2A2A30", theme.TEXT, theme.BORDER_2),
+        "ghost": ("#0018181B", theme.PANEL_2, theme.PANEL_3, theme.TEXT_2, None),
+        "danger": (theme.PANEL_2, "#3A2427", "#30201F", "#FF7B72", theme.BORDER_2),
+    }
+
+    def __init__(self, text: str, variant: str = "secondary", large: bool = False, parent=None):
+        super().__init__(text, parent)
+        self.variant = variant
+        self.large = large
+        self._hover = 0.0
+        self._keyboard_focus = False
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setAttribute(Qt.WA_Hover)
+        f = QFont(self.font())
+        f.setWeight(QFont.DemiBold)
+        f.setPixelSize(14 if large else 13)
+        self.setFont(f)
+        self._anim = QVariantAnimation(self)
+        self._anim.setDuration(150)
+        self._anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._anim.valueChanged.connect(self._set_hover)
+
+    def _set_hover(self, value) -> None:
+        self._hover = float(value)
+        self.update()
+
+    def _animate(self, end: float) -> None:
+        self._anim.stop()
+        self._anim.setStartValue(self._hover)
+        self._anim.setEndValue(end)
+        self._anim.start()
+
+    def focusInEvent(self, event):
+        # Show the focus ring only for keyboard navigation, like native apps do.
+        self._keyboard_focus = event.reason() in (Qt.TabFocusReason, Qt.BacktabFocusReason, Qt.ShortcutFocusReason)
+        super().focusInEvent(event)
+
+    def focusOutEvent(self, event):
+        self._keyboard_focus = False
+        super().focusOutEvent(event)
+
+    def enterEvent(self, event):
+        self._animate(1.0)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._animate(0.0)
+        super().leaveEvent(event)
+
+    def sizeHint(self) -> QSize:
+        fm = QFontMetrics(self.font())
+        return QSize(fm.horizontalAdvance(self.text()) + (40 if self.large else 28), 40 if self.large else 32)
+
+    def minimumSizeHint(self) -> QSize:
+        return self.sizeHint()
+
+    def paintEvent(self, event):
+        base, hover, pressed, fg, border = self.VARIANTS[self.variant]
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        if not self.isEnabled():
+            bg, text_color, edge = QColor(theme.PANEL_2), QColor(theme.FAINT), QColor(theme.BORDER)
+        else:
+            bg = QColor(pressed) if self.isDown() else theme.mix(QColor(base), QColor(hover), self._hover)
+            text_color = QColor(fg)
+            edge = theme.mix(QColor(border), QColor(theme.FAINT), self._hover) if border else None
+        path = QPainterPath()
+        path.addRoundedRect(r, 6, 6)
+        p.fillPath(path, bg)
+        if edge is not None:
+            p.setPen(QPen(edge, 1))
+            p.drawPath(path)
+        if self.hasFocus() and self._keyboard_focus:
+            ring = QPainterPath()
+            ring.addRoundedRect(r.adjusted(1.5, 1.5, -1.5, -1.5), 5, 5)
+            p.setPen(QPen(QColor(theme.ACCENT_HOVER), 2))
+            p.drawPath(ring)
+        p.setPen(text_color)
+        p.setFont(self.font())
+        p.drawText(r, Qt.AlignCenter, self.text())
+        p.end()
+
+
+class FadeStack(QStackedWidget):
+    """Switches pages with a short fade."""
+
+    def fade_to(self, widget: QWidget, duration: int = 180) -> None:
+        if widget is self.currentWidget():
+            return
+        self.setCurrentWidget(widget)
+        effect = QGraphicsOpacityEffect(widget)
+        widget.setGraphicsEffect(effect)
+        anim = QPropertyAnimation(effect, b"opacity", widget)
+        anim.setDuration(duration)
+        anim.setStartValue(0.0)
+        anim.setEndValue(1.0)
+        anim.setEasingCurve(QEasingCurve.OutCubic)
+        anim.finished.connect(lambda: widget.setGraphicsEffect(None))
+        anim.start(QPropertyAnimation.DeleteWhenStopped)
+
+
+class SmoothProgress(QProgressBar):
+    """A progress bar that glides to new values."""
+
+    def __init__(self):
+        super().__init__()
+        self.setTextVisible(False)
+        self.setRange(0, 1000)
+        self._anim = QPropertyAnimation(self, b"value", self)
+        self._anim.setDuration(320)
+        self._anim.setEasingCurve(QEasingCurve.OutCubic)
+
+    def glide_to(self, value: int) -> None:
+        if value < self.value():
+            self._anim.stop()
+            self.setValue(value)
+            return
+        self._anim.stop()
+        self._anim.setStartValue(self.value())
+        self._anim.setEndValue(value)
+        self._anim.start()
+
+    def reset_to_zero(self) -> None:
+        self._anim.stop()
+        self.setValue(0)
+
+
+class Spinner(QWidget):
+    """A small rotating arc for the step that is running."""
+
+    def __init__(self, size: int = 14):
+        super().__init__()
         self.setFixedSize(size, size)
-        self.setAlignment(Qt.AlignCenter)
-        self.setStyleSheet(f"background: {theme.alpha(color, 38)}; color: {color}; border: 1px solid {theme.alpha(color, 102)};"
-                           f"border-radius: {size // 2}px; font-weight: 800; font-size: {int(size * 0.5)}px;")
+        self._angle = 0.0
+        self._anim = QVariantAnimation(self)
+        self._anim.setStartValue(0.0)
+        self._anim.setEndValue(360.0)
+        self._anim.setDuration(900)
+        self._anim.setLoopCount(-1)
+        self._anim.valueChanged.connect(self._turn)
+
+    def _turn(self, v) -> None:
+        self._angle = float(v)
+        self.update()
+
+    def showEvent(self, e):
+        self._anim.start()
+        super().showEvent(e)
+
+    def hideEvent(self, e):
+        self._anim.stop()
+        super().hideEvent(e)
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5)
+        p.setPen(QPen(QColor(theme.PANEL_3), 2))
+        p.drawEllipse(r)
+        p.setPen(QPen(QColor(theme.ACCENT_HOVER), 2, Qt.SolidLine, Qt.RoundCap))
+        p.drawArc(r, int(-self._angle * 16), 100 * 16)
+        p.end()
 
 
-class Pill(QLabel):
-    def __init__(self, text: str, color: str):
-        super().__init__(text)
-        self.setStyleSheet(f"background: {theme.alpha(color, 34)}; color: {color}; border: 1px solid {theme.alpha(color, 85)};"
-                           "border-radius: 11px; padding: 3px 10px; font-size: 12px; font-weight: 700;")
+class StatusIcon(QLabel):
+    def __init__(self, level: str, size: int = 16):
+        super().__init__()
+        self.setFixedSize(size, size)
+        self.setPixmap(theme.status_pixmap(level, size))
+        self.setAccessibleName(theme.LEVEL_NAMES[level])
 
 
-class DropZone(QFrame):
+class DropArea(QFrame):
+    """Empty state: drop a file anywhere in the box, click it, or press Enter."""
+
     fileChosen = Signal(str)
 
     def __init__(self):
         super().__init__()
         self.setAcceptDrops(True)
         self.setCursor(Qt.PointingHandCursor)
-        self.setMinimumHeight(300)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setAccessibleName("Drop a video here, or press Enter to open a file")
+        self.setMinimumSize(560, 340)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        self._hover = False
+        self._t = 0.0
+        self._anim = QVariantAnimation(self)
+        self._anim.setDuration(180)
+        self._anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._anim.valueChanged.connect(self._set_t)
+
         lay = QVBoxLayout(self)
         lay.setAlignment(Qt.AlignCenter)
-        lay.setSpacing(10)
-        self.icon = QLabel()
-        self.icon.setAlignment(Qt.AlignCenter)
-        self.icon.setPixmap(self._upload_icon(84))
-        title = label("Drop your video here", "H2")
-        title.setAlignment(Qt.AlignCenter)
-        sub = label("or click to choose a file  ·  MP4, MOV, MKV and more", "Muted")
-        sub.setAlignment(Qt.AlignCenter)
-        lay.addWidget(self.icon)
+        lay.setSpacing(8)
+        icon = QLabel()
+        icon.setAlignment(Qt.AlignCenter)
+        icon.setPixmap(self._film_icon(44))
+        lay.addWidget(icon)
         lay.addSpacing(6)
+        title = label("Drop a video to get started", "PageTitle")
+        title.setAlignment(Qt.AlignCenter)
         lay.addWidget(title)
+        sub = label("MP4, MOV, MKV, WebM and other common formats", "Muted")
+        sub.setAlignment(Qt.AlignCenter)
         lay.addWidget(sub)
+        lay.addSpacing(12)
+        self.open_button = Button("Open Video…", "primary")
+        self.open_button.clicked.connect(self._choose)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        row.addWidget(self.open_button)
+        row.addStretch(1)
+        lay.addLayout(row)
 
     @staticmethod
-    def _upload_icon(size: int) -> QPixmap:
-        pm = QPixmap(size, size)
+    def _film_icon(size: int) -> QPixmap:
+        dpr = 2.0
+        pm = QPixmap(int(size * dpr), int(size * dpr))
+        pm.setDevicePixelRatio(dpr)
         pm.fill(Qt.transparent)
         p = QPainter(pm)
         p.setRenderHint(QPainter.Antialiasing)
-        p.setPen(Qt.NoPen)
-        tint = QColor(theme.ACCENT)
-        tint.setAlpha(51)
-        p.setBrush(tint)
-        p.drawEllipse(QRectF(0, 0, size, size))
-        pen = QPen(QColor(theme.ACCENT_2), size * 0.07, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
-        p.setPen(pen)
-        c = size / 2
-        p.drawLine(QPointF(c, size * 0.28), QPointF(c, size * 0.62))
-        p.drawLine(QPointF(c - size * 0.14, size * 0.42), QPointF(c, size * 0.28))
-        p.drawLine(QPointF(c + size * 0.14, size * 0.42), QPointF(c, size * 0.28))
-        p.drawLine(QPointF(size * 0.30, size * 0.72), QPointF(size * 0.70, size * 0.72))
+        s = float(size)
+        p.setPen(QPen(QColor(theme.MUTED), 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        body = QRectF(s * 0.12, s * 0.2, s * 0.76, s * 0.6)
+        p.drawRoundedRect(body, 4, 4)
+        for i in range(4):
+            x = s * (0.2 + i * 0.18)
+            p.drawLine(QPointF(x, s * 0.2), QPointF(x, s * 0.28))
+            p.drawLine(QPointF(x, s * 0.72), QPointF(x, s * 0.8))
+        p.setPen(QPen(QColor(theme.ACCENT_HOVER), 1.8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        c = s / 2
+        p.drawLine(QPointF(c, s * 0.62), QPointF(c, s * 0.38))
+        p.drawLine(QPointF(c - s * 0.09, s * 0.47), QPointF(c, s * 0.38))
+        p.drawLine(QPointF(c + s * 0.09, s * 0.47), QPointF(c, s * 0.38))
         p.end()
         return pm
+
+    def _set_t(self, v) -> None:
+        self._t = float(v)
+        self.update()
+
+    def _highlight(self, on: bool) -> None:
+        self._anim.stop()
+        self._anim.setStartValue(self._t)
+        self._anim.setEndValue(1.0 if on else 0.0)
+        self._anim.start()
+
+    def _choose(self) -> None:
+        path = choose_video(self)
+        if path:
+            self.fileChosen.emit(path)
 
     def paintEvent(self, event):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        r = QRectF(self.rect()).adjusted(2, 2, -2, -2)
+        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
         path = QPainterPath()
-        path.addRoundedRect(r, 20, 20)
-        p.fillPath(path, QColor(theme.SURFACE_2 if self._hover else theme.SURFACE))
-        pen = QPen(QColor(theme.ACCENT_2 if self._hover else theme.BORDER), 2, Qt.DashLine)
-        pen.setDashPattern([6, 5])
+        path.addRoundedRect(r, 10, 10)
+        p.fillPath(path, theme.mix(theme.PANEL, theme.PANEL_2, self._t * 0.7))
+        pen = QPen(theme.mix(theme.BORDER_2, theme.ACCENT, self._t), 1.5, Qt.DashLine)
+        pen.setDashPattern([5, 4])
         p.setPen(pen)
         p.drawPath(path)
         p.end()
 
-    def _set_hover(self, on: bool):
-        self._hover = on
-        self.update()
-
     def enterEvent(self, e):
-        self._set_hover(True)
+        self._highlight(True)
 
     def leaveEvent(self, e):
-        self._set_hover(False)
+        self._highlight(False)
 
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
-            path, _ = QFileDialog.getOpenFileName(self, "Choose a video", os.path.expanduser("~"), VIDEO_FILTER)
-            if path:
-                self.fileChosen.emit(path)
+            self._choose()
+
+    def keyPressEvent(self, e):
+        if e.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
+            self._choose()
+        else:
+            super().keyPressEvent(e)
 
     def dragEnterEvent(self, e):
         if e.mimeData().hasUrls():
             e.acceptProposedAction()
-            self._set_hover(True)
+            self._highlight(True)
 
     def dragLeaveEvent(self, e):
-        self._set_hover(False)
+        self._highlight(False)
 
     def dropEvent(self, e):
-        self._set_hover(False)
+        self._highlight(False)
         for url in e.mimeData().urls():
             if url.isLocalFile():
                 self.fileChosen.emit(url.toLocalFile())
                 return
 
 
-class StatTile(QFrame):
-    def __init__(self, caption: str, value: str, note: str = "", note_color: str | None = None):
+class PropertyList(QWidget):
+    """Key/value rows, like a media inspector."""
+
+    def __init__(self, rows: list[tuple[str, str]], key_width: int = 118):
         super().__init__()
-        self.setObjectName("SubCard")
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(16, 14, 16, 14)
-        lay.setSpacing(4)
-        lay.addWidget(label(caption.upper(), "Eyebrow"))
-        lay.addWidget(label(value, "StatValue"))
-        n = label(note, "Faint", wrap=True)
-        if note_color:
-            n.setStyleSheet(f"color: {note_color}; font-weight: 600;")
-        lay.addWidget(n)
+        grid = QGridLayout(self)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(14)
+        grid.setVerticalSpacing(7)
+        for r, (key, value) in enumerate(rows):
+            k = label(key, "Key")
+            k.setFixedWidth(key_width)
+            k.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+            v = label(value, "Value", wrap=True, selectable=True)
+            grid.addWidget(k, r, 0)
+            grid.addWidget(v, r, 1)
+        grid.setColumnStretch(1, 1)
 
 
-class FindingRow(QFrame):
+class IssueRow(QWidget):
     def __init__(self, level: str, title: str, detail: str, fix: str = ""):
         super().__init__()
-        color = theme.LEVEL_COLORS[level]
-        self.setStyleSheet(f"FindingRow {{ background: {theme.alpha(color, 18)}; border: 1px solid {theme.alpha(color, 70)}; border-radius: 12px; }}")
+        self.setAccessibleName(f"{theme.LEVEL_NAMES[level]}: {title}. {detail} {fix}".strip())
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(14, 12, 14, 12)
-        lay.setSpacing(12)
-        lay.addWidget(Badge(level), 0, Qt.AlignTop)
+        lay.setContentsMargins(0, 10, 0, 10)
+        lay.setSpacing(10)
+        icon = StatusIcon(level)
+        lay.addWidget(icon, 0, Qt.AlignTop)
         body = QVBoxLayout()
-        body.setSpacing(3)
-        t = label(title, "H3", wrap=True)
-        body.addWidget(t)
+        body.setSpacing(2)
+        body.addWidget(label(title, "Strong", wrap=True))
         body.addWidget(label(detail, "Muted", wrap=True))
         if fix:
-            f = label(f"<b>How to avoid it:</b> {fix}", wrap=True)
-            f.setStyleSheet(f"color: {theme.ACCENT_2}; font-size: 12px;")
-            body.addWidget(f)
+            tip = label(f"<span style='color:{theme.TEXT_2}; font-weight:600'>Tip</span>"
+                        f"<span style='color:{theme.MUTED}'>  {fix}</span>", wrap=True)
+            body.addWidget(tip)
         lay.addLayout(body, 1)
-
-
-class PresetCard(QFrame):
-    clicked = Signal(str)
-
-    def __init__(self, key: str, name: str, tagline: str, description: str, badge: str = ""):
-        super().__init__()
-        self.key = key
-        self.setCursor(Qt.PointingHandCursor)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(16, 14, 16, 14)
-        lay.setSpacing(4)
-        top = QHBoxLayout()
-        self.radio = QLabel()
-        self.radio.setFixedSize(18, 18)
-        top.addWidget(self.radio)
-        top.addSpacing(6)
-        top.addWidget(label(name, "H3"))
-        top.addStretch(1)
-        if badge:
-            top.addWidget(Pill(badge, theme.ACCENT_2))
-        lay.addLayout(top)
-        tl = label(tagline)
-        tl.setStyleSheet(f"color: {theme.TEXT}; font-weight: 600; padding-left: 24px;")
-        lay.addWidget(tl)
-        d = label(description, "Muted", wrap=True)
-        d.setStyleSheet("padding-left: 24px;")
-        lay.addWidget(d)
-        self.set_selected(False)
-
-    def set_selected(self, on: bool):
-        border = theme.ACCENT if on else theme.BORDER
-        bg = theme.SURFACE_3 if on else theme.SURFACE_2
-        self.setStyleSheet(f"PresetCard {{ background: {bg}; border: 2px solid {border}; border-radius: 14px; }}")
-        fill = theme.ACCENT if on else "transparent"
-        self.radio.setStyleSheet(f"border: 2px solid {border}; border-radius: 9px; background: {fill};")
-
-    def mousePressEvent(self, e):
-        if e.button() == Qt.LeftButton:
-            self.clicked.emit(self.key)
 
 
 class StepRow(QWidget):
     def __init__(self, text: str):
         super().__init__()
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(0, 2, 0, 2)
-        lay.setSpacing(12)
-        self.dot = QLabel()
-        self.dot.setFixedSize(22, 22)
-        self.dot.setAlignment(Qt.AlignCenter)
+        lay.setContentsMargins(0, 3, 0, 3)
+        lay.setSpacing(10)
+        self.slot = QStackedWidget()
+        self.slot.setFixedSize(16, 16)
+        self.pending_icon = QLabel()
+        self.pending_icon.setFixedSize(16, 16)
+        self.pending_icon.setStyleSheet(f"border: 1.5px solid {theme.BORDER_2}; border-radius: 7px; margin: 1px;")
+        self.spinner = Spinner(16)
+        self.done_icon = StatusIcon("good")
+        for w in (self.pending_icon, self.spinner, self.done_icon):
+            self.slot.addWidget(w)
         self.text = label(text)
-        lay.addWidget(self.dot)
+        lay.addWidget(self.slot)
         lay.addWidget(self.text, 1)
         self.set_state("pending")
 
-    def set_state(self, state: str):
+    def set_state(self, state: str) -> None:
         if state == "done":
-            self.dot.setText("✓")
-            self.dot.setStyleSheet(f"background: {theme.LEVEL_COLORS['good']}; color: {theme.BG};"
-                                   "border-radius: 11px; font-weight: 900; font-size: 12px;")
+            self.slot.setCurrentWidget(self.done_icon)
             self.text.setStyleSheet(f"color: {theme.MUTED};")
         elif state == "active":
-            self.dot.setText("")
-            self.dot.setStyleSheet(f"background: {theme.ACCENT}; border: 4px solid {theme.alpha(theme.ACCENT, 85)}; border-radius: 11px;")
-            self.text.setStyleSheet(f"color: {theme.TEXT}; font-weight: 700;")
+            self.slot.setCurrentWidget(self.spinner)
+            self.text.setStyleSheet(f"color: {theme.TEXT}; font-weight: 600;")
         else:
-            self.dot.setText("")
-            self.dot.setStyleSheet(f"border: 2px solid {theme.BORDER}; border-radius: 11px;")
+            self.slot.setCurrentWidget(self.pending_icon)
             self.text.setStyleSheet(f"color: {theme.FAINT};")
 
 
 class CompareTable(QWidget):
-    """Before/after rows: label | before | after."""
+    """Rows of: property | source | output."""
 
     def __init__(self, rows: list[tuple[str, str, str]]):
         super().__init__()
         grid = QGridLayout(self)
         grid.setContentsMargins(0, 0, 0, 0)
-        grid.setHorizontalSpacing(18)
-        grid.setVerticalSpacing(10)
-        for col, head in enumerate(("", "YOUR FILE", "CRISPCLIP HD")):
-            grid.addWidget(label(head, "Eyebrow"), 0, col)
+        grid.setHorizontalSpacing(16)
+        grid.setVerticalSpacing(8)
+        for col, head in enumerate(("", "Source", "Output")):
+            h = label(head, "Faint")
+            h.setStyleSheet(f"color: {theme.FAINT}; font-weight: 600;")
+            grid.addWidget(h, 0, col)
         for r, (name, before, after) in enumerate(rows, start=1):
-            grid.addWidget(label(name, "Muted"), r, 0)
-            grid.addWidget(label(before), r, 1)
-            a = label(after)
-            a.setStyleSheet("font-weight: 700;")
-            grid.addWidget(a, r, 2)
+            grid.addWidget(label(name, "Key"), r, 0)
+            grid.addWidget(label(before, "Muted", wrap=True), r, 1)
+            grid.addWidget(label(after, "Value", wrap=True), r, 2)
+        grid.setColumnMinimumWidth(0, 96)
         grid.setColumnStretch(1, 1)
         grid.setColumnStretch(2, 1)
 
 
-def rounded_pixmap(path: str, width: int, height: int, radius: int = 12) -> QPixmap:
+def rounded_pixmap(path: str, width: int, height: int, radius: int = 6) -> QPixmap:
     src = QPixmap(path)
-    out = QPixmap(width, height)
+    dpr = 2.0
+    out = QPixmap(int(width * dpr), int(height * dpr))
+    out.setDevicePixelRatio(dpr)
     out.fill(Qt.transparent)
     if src.isNull():
         return out
-    scaled = src.scaled(width, height, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+    scaled = src.scaled(int(width * dpr), int(height * dpr), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+    scaled.setDevicePixelRatio(dpr)
     p = QPainter(out)
     p.setRenderHint(QPainter.Antialiasing)
     clip = QPainterPath()
     clip.addRoundedRect(QRectF(0, 0, width, height), radius, radius)
     p.setClipPath(clip)
-    p.fillRect(out.rect(), QColor("#000"))
-    p.drawPixmap((width - scaled.width()) // 2, (height - scaled.height()) // 2, scaled)
+    p.fillRect(QRectF(0, 0, width, height), QColor("#000"))
+    sw, sh = scaled.width() / dpr, scaled.height() / dpr
+    p.drawPixmap(QPointF((width - sw) / 2, (height - sh) / 2), scaled)
     p.end()
     return out
-
-
-def bold_font(px: int) -> QFont:
-    f = QFont()
-    f.setPixelSize(px)
-    f.setBold(True)
-    return f

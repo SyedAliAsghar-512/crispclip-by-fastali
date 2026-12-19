@@ -1,24 +1,20 @@
 **CrispClip By FastAli** · Software developed by Syed Ali Asghar
 
-Turns a gameplay clip into a 1080p file that keeps its quality on TikTok.
+Export gameplay for TikTok in full quality: 1080p, up to 60 fps, without the quality drop after upload.
+Website: https://syedaliasghar-512.github.io/crispclip/
 
 ## Downloads
 
 | Computer | File |
 |---|---|
-| Windows 10/11 (64-bit) | `…-Windows-Setup.exe` (installer) or `…-Windows-Portable.zip` |
-| Mac with Apple chip (M1–M5) | `…-macOS-Apple-Silicon.dmg` |
-| Mac with Intel chip | `…-macOS-Intel.dmg` |
+| Windows 10/11 (64-bit) | `CrispClip-Windows-Setup.exe` (or `CrispClip-Windows-Portable.zip`) |
+| Mac with Apple chip (M1 and newer) | `CrispClip-macOS-Apple-Silicon.dmg` |
+| Mac with Intel chip | `CrispClip-macOS-Intel.dmg` |
 
 ## First launch
 
 - **Windows:** if "Windows protected your PC" appears, click **More info → Run anyway**.
-- **Mac:** open the DMG and drag the app to Applications. On first open, if macOS blocks it, go to
+- **Mac:** drag the app to Applications. If macOS blocks the first launch, open
   **System Settings → Privacy & Security** and click **Open Anyway**.
 
-The apps aren't signed with paid Apple/Microsoft certificates yet, which is why these warnings appear.
-
-## Important
-
-Not affiliated with TikTok. The HD upload patch may break TikTok's Terms of Service. Test on a second
-account first, and use it at your own risk.
+Not affiliated with TikTok.

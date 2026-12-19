@@ -14,7 +14,7 @@ DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 OutputDir=..\dist
-OutputBaseFilename=CrispClip-By-FastAli-{#AppVersion}-Windows-Setup
+OutputBaseFilename=CrispClip-Windows-Setup
 SetupIconFile=..\assets\icon.ico
 UninstallDisplayIcon={app}\{#AppExe}
 Compression=lzma2/max
@@ -24,6 +24,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 WizardStyle=modern
+CloseApplications=yes
 LicenseFile=..\packaging\installer_notice.txt
 
 [Tasks]
@@ -38,3 +39,5 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopico
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
+; After a silent in-app update, reopen CrispClip automatically.
+Filename: "{app}\{#AppExe}"; Flags: nowait; Check: WizardSilent

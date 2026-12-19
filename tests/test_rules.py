@@ -2,7 +2,7 @@
 
 from crispclip.core.checks import GOOD, INFO, PROBLEM, WARNING, review
 from crispclip.core.media import FrameTiming, MediaInfo
-from crispclip.core.presets import BALANCED, MAX_QUALITY, plan_output
+from crispclip.core.presets import MAX_QUALITY, plan_output
 
 
 def info(**kw):
@@ -22,16 +22,11 @@ def titles(findings):
     return {f.title: f.level for f in findings}
 
 
-def test_max_quality_matches_check_2():
+def test_max_quality_recipe():
     plan = plan_output(info(), MAX_QUALITY)
     assert (plan.width, plan.height, plan.fps) == (1920, 1080, 60)
     assert (plan.video_kbps, plan.maxrate_kbps, plan.bufsize_kbps) == (20000, 24000, 40000)
     assert plan.audio_kbps == 192
-
-
-def test_balanced_matches_check_3():
-    plan = plan_output(info(), BALANCED)
-    assert (plan.width, plan.height, plan.fps, plan.video_kbps) == (1920, 1080, 30, 6000)
 
 
 def test_30fps_source_is_not_doubled():
@@ -67,7 +62,7 @@ def test_clean_source_findings():
     found = titles(review(info(), STEADY, 0.95, plan_output(info(), MAX_QUALITY), MAX_QUALITY, True))
     assert found["Resolution is 1080p"] == GOOD
     assert found["Steady frame timing (60 fps)"] == GOOD
-    assert found["Viewers need about 24 Mbps internet"] == WARNING
+    assert found["Viewers need about 24 Mbps internet"] == INFO
     assert not any(level == PROBLEM for level in found.values())
 
 
@@ -94,6 +89,7 @@ def test_low_bitrate_and_stutter_are_warnings():
     assert found["Uneven frame timing (stutter)"] == WARNING
 
 
-def test_balanced_plays_on_slower_internet():
-    found = titles(review(info(), STEADY, None, plan_output(info(), BALANCED), BALANCED, True))
-    assert found["Plays on about 7 Mbps internet"] == GOOD
+def test_small_source_plays_on_slower_internet():
+    src = info(width=1280, height=720, avg_fps=30, r_fps=30)
+    found = titles(review(src, STEADY, None, plan_output(src), MAX_QUALITY, True))
+    assert any(title.startswith("Plays on about") and level == GOOD for title, level in found.items())

@@ -2,7 +2,7 @@
 $ErrorActionPreference = "Stop"
 
 $version = (python -c "import crispclip; print(crispclip.VERSION)").Trim()
-$name = "CrispClip-By-FastAli-$version-Windows"
+$name = "CrispClip-Windows"  # fixed name: the website and updater link to it
 New-Item -ItemType Directory -Force release | Out-Null
 
 Compress-Archive -Path "dist\CrispClip By FastAli" -DestinationPath "release\$name-Portable.zip" -Force

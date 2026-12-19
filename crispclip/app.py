@@ -12,16 +12,16 @@ def _selftest(out_dir: str) -> int:
     from PySide6.QtWidgets import QApplication
 
     from . import APP_NAME, VERSION
-    from .core.tools import find_tool, ffmpeg_version, has_filter
+    from .core.tools import find_tool, ffmpeg_version, has_filter, toolset
     from .ui import theme
     from .ui.main_window import MainWindow
 
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
     app.setFont(theme.app_font())
-    app.setStyleSheet(theme.STYLESHEET)
-    win = MainWindow()
-    win.resize(1280, 860)
+    app.setStyleSheet(theme.STYLESHEET + theme.extra_stylesheet())
+    win = MainWindow(check_updates_on_start=False)
+    win.resize(1240, 820)
     win.show()
     app.processEvents()
     os.makedirs(out_dir, exist_ok=True)
@@ -32,9 +32,9 @@ def _selftest(out_dir: str) -> int:
         "ffmpeg": find_tool("ffmpeg"),
         "ffprobe": find_tool("ffprobe"),
         "ffmpeg_version": ffmpeg_version(),
+        "source": toolset().source if toolset() else None,
         "zscale": has_filter("zscale"),
-        "libx264": "libx264" in os.popen(f'"{find_tool("ffmpeg")}" -hide_banner -encoders').read()
-        if find_tool("ffmpeg") else False,
+        "libx264": toolset() is not None,  # toolset() only accepts an FFmpeg that has libx264
     }
     print(json.dumps(report, indent=2))
     with open(os.path.join(out_dir, "selftest.json"), "w", encoding="utf-8") as f:
@@ -61,7 +61,7 @@ def main() -> int:
     app.setApplicationDisplayName(APP_NAME)
     app.setStyle("Fusion")
     app.setFont(theme.app_font())
-    app.setStyleSheet(theme.STYLESHEET)
+    app.setStyleSheet(theme.STYLESHEET + theme.extra_stylesheet())
     app.setWindowIcon(QIcon(theme.icon_pixmap(256)))
     win = MainWindow()
     win.show()

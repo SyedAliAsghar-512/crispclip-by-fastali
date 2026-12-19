@@ -34,10 +34,10 @@ class Analysis:
     thumb_path: str | None
     can_tonemap: bool
 
-    def plan(self, preset: Preset) -> OutputPlan:
+    def plan(self, preset: Preset = MAX_QUALITY) -> OutputPlan:
         return plan_output(self.info, preset)
 
-    def findings(self, preset: Preset) -> list[checks_mod.Finding]:
+    def findings(self, preset: Preset = MAX_QUALITY) -> list[checks_mod.Finding]:
         return checks_mod.review(self.info, self.timing, self.detail, self.plan(preset), preset, self.can_tonemap)
 
 
@@ -65,18 +65,17 @@ def analyze(path: str, workdir: str | None = None) -> Analysis:
     return Analysis(info, timing, detail, thumb, has_filter("zscale"))
 
 
-def output_name(src: str, preset: Preset, out_dir: str, suffix: str = "CrispClip HD") -> str:
-    stem = os.path.splitext(os.path.basename(src))[0]
-    label = "" if preset.key == "max" else f" {preset.name}"
-    candidate = os.path.join(out_dir, f"{stem} - {suffix}{label}.mp4")
-    n = 2
+def unique_path(out_dir: str, stem: str = "output", ext: str = ".mp4") -> str:
+    """output.mp4, then output1.mp4, output2.mp4 ... whichever is free first."""
+    candidate = os.path.join(out_dir, f"{stem}{ext}")
+    n = 1
     while os.path.exists(candidate):
-        candidate = os.path.join(out_dir, f"{stem} - {suffix}{label} ({n}).mp4")
+        candidate = os.path.join(out_dir, f"{stem}{n}{ext}")
         n += 1
     return candidate
 
 
-def process(analysis: Analysis, preset: Preset, out_dir: str, keep_normal_copy: bool = False,
+def process(analysis: Analysis, preset: Preset = MAX_QUALITY, out_dir: str = ".", keep_normal_copy: bool = False,
             on_stage: Callable[[str, str], None] = lambda key, label: None,
             on_progress: Callable[[float, float | None], None] = lambda frac, eta: None,
             cancel: threading.Event | None = None) -> Result:
@@ -107,7 +106,7 @@ def process(analysis: Analysis, preset: Preset, out_dir: str, keep_normal_copy: 
         on_stage(key, label)
         if cancel.is_set():
             raise Cancelled()
-        final = output_name(info.path, preset, out_dir)
+        final = unique_path(out_dir)
         patch_file(master, final)
         done_weight += weight
         report(0, 0)
@@ -120,7 +119,8 @@ def process(analysis: Analysis, preset: Preset, out_dir: str, keep_normal_copy: 
 
         normal_copy = None
         if keep_normal_copy:
-            normal_copy = output_name(info.path, preset, out_dir, suffix="CrispClip normal")
+            stem = os.path.splitext(os.path.basename(final))[0]
+            normal_copy = unique_path(out_dir, f"{stem}-normal")
             shutil.move(master, normal_copy)
         return Result(final, normal_copy, plan, out_info, results, time.monotonic() - started)
     finally:
