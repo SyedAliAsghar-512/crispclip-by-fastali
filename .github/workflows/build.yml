@@ -4,6 +4,12 @@ name: Build apps
 # Run it by hand from the Actions tab, or push a tag like v1.0.0 to also publish a GitHub Release.
 on:
   workflow_dispatch:
+    inputs:
+      only:
+        description: "Build one platform only"
+        type: choice
+        default: all
+        options: [all, windows-x64, macos-arm64, macos-x64]
   push:
     tags: ["v*"]
 
@@ -11,18 +17,25 @@ permissions:
   contents: write
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.pick.outputs.matrix }}
+    steps:
+      - id: pick
+        env:
+          ONLY: ${{ inputs.only || 'all' }}
+        run: |
+          all='[{"os":"windows-latest","target":"windows-x64"},{"os":"macos-15","target":"macos-arm64"},{"os":"macos-15-intel","target":"macos-x64"}]'
+          if [ "$ONLY" = "all" ]; then m="$all"; else m=$(echo "$all" | jq -c --arg t "$ONLY" '[.[] | select(.target==$t)]'); fi
+          echo "matrix={\"include\":$m}" >> "$GITHUB_OUTPUT"
+
   build:
     name: ${{ matrix.target }}
+    needs: plan
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            target: windows-x64
-          - os: macos-15
-            target: macos-arm64
-          - os: macos-15-intel
-            target: macos-x64
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     defaults:

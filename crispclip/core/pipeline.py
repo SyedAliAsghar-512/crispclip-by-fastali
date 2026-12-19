@@ -65,6 +65,15 @@ def analyze(path: str, workdir: str | None = None) -> Analysis:
     return Analysis(info, timing, detail, thumb, has_filter("zscale"))
 
 
+def remove_tree(path: str, attempts: int = 25) -> None:
+    """Delete a folder, retrying briefly: Windows keeps files locked for a moment after FFmpeg exits."""
+    for _ in range(attempts):
+        shutil.rmtree(path, ignore_errors=True)
+        if not os.path.exists(path):
+            return
+        time.sleep(0.2)
+
+
 def unique_path(out_dir: str, stem: str = "output", ext: str = ".mp4") -> str:
     """output.mp4, then output1.mp4, output2.mp4 ... whichever is free first."""
     candidate = os.path.join(out_dir, f"{stem}{ext}")
@@ -124,4 +133,4 @@ def process(analysis: Analysis, preset: Preset = MAX_QUALITY, out_dir: str = "."
             shutil.move(master, normal_copy)
         return Result(final, normal_copy, plan, out_info, results, time.monotonic() - started)
     finally:
-        shutil.rmtree(work, ignore_errors=True)
+        remove_tree(work)

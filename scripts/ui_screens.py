@@ -35,6 +35,9 @@ def main():
     app.setStyle("Fusion")
     app.setFont(theme.app_font())
     app.setStyleSheet(theme.STYLESHEET + theme.extra_stylesheet())
+    if os.environ.get("SCREENS_TOOL_LABEL"):  # e.g. "FFmpeg 9.1 (built-in)" as in release builds
+        import crispclip.ui.main_window as mw
+        mw.tool_summary = lambda: os.environ["SCREENS_TOOL_LABEL"]
     win = MainWindow(check_updates_on_start=False)
     win.resize(1240, 820)
     win.show()
@@ -50,6 +53,11 @@ def main():
 
     analysis = pipeline.analyze(video, out_dir)
     win._on_analyzed(analysis)
+    shown_dir = os.environ.get("SCREENS_DISPLAY_DIR")  # show a neutral folder in public screenshots
+    if shown_dir:
+        win.path_field.setText(shown_dir)
+        win.path_field.setCursorPosition(0)
+        win.name_note.setText("Saves as output.mp4")
     snap("3_review.png")
 
     win.work_file.setText(os.path.basename(video))
@@ -72,7 +80,7 @@ def main():
                   Check(True, "Picture untouched by the patch", "The video data is identical, bit for bit"),
                   Check(True, "Sound", "AAC 2 ch, 48 kHz"),
                   Check(True, "HD upload patch applied", "File layout rebuilt for full-quality upload")]
-        result = pipeline.Result(os.path.join(os.path.dirname(video), "output.mp4"), None, analysis.plan(),
+        result = pipeline.Result(os.path.join(shown_dir or os.path.dirname(video), "output.mp4"), None, analysis.plan(),
                                  out_info, checks, 151)
         win._build_done(result)
         win.stack.setCurrentWidget(win.done_page)
