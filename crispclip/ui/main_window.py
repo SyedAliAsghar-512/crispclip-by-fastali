@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (QCheckBox, QDialog, QFileDialog, QFrame, QHBoxLay
 
 from .. import APP_NAME, APP_SHORT, CREDIT_LINE, DEVELOPER, VERSION
 from ..core import checks as checks_mod
-from ..core import pipeline, updates
+from ..core import gpu, pipeline, updates
 from ..core.encoder import Cancelled
 from ..core.presets import MAX_QUALITY
 from ..core.tools import ToolMissing, find_tool, tool_summary
@@ -250,6 +250,11 @@ class AboutDialog(QDialog):
         info.setAlignment(Qt.AlignCenter)
         lay.addSpacing(4)
         lay.addWidget(info)
+        g = gpu.graphics()
+        system = label(f"Graphics: {g.primary}<br>{g.dlss_text}", "Faint", wrap=True)
+        system.setAlignment(Qt.AlignCenter)
+        lay.addSpacing(4)
+        lay.addWidget(system)
         legal = label(f"{tool_summary()} (GPL) · tiktok-lossless-upload (MIT) · Qt for Python (LGPL)<br>"
                       f"Not affiliated with TikTok. © 2026 {DEVELOPER}", "Faint", wrap=True)
         legal.setAlignment(Qt.AlignCenter)
@@ -469,7 +474,9 @@ class MainWindow(QMainWindow):
 
         def work():
             try:
-                self.bridge.analyzed.emit(pipeline.analyze(path, thumb_dir))
+                analysis = pipeline.analyze(path, thumb_dir)
+                gpu.graphics()  # cache the graphics check off the UI thread
+                self.bridge.analyzed.emit(analysis)
             except Exception as exc:  # noqa: BLE001 - shown to the user
                 self.bridge.analyzeFailed.emit(friendly_error(exc))
 
@@ -580,6 +587,9 @@ class MainWindow(QMainWindow):
             ("Estimated size", fmt_size(plan.est_bytes)),
             ("Viewer speed", f"about {plan.viewer_mbps} Mbps"),
         ], key_width=110))
+        g = gpu.graphics()
+        olay.addWidget(separator())
+        olay.addWidget(PropertyList([("Graphics", g.primary), ("DLSS", g.dlss_short)], key_width=110))
         right.addWidget(out)
 
         dest, dlay = panel(spacing=10)

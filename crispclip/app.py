@@ -45,6 +45,8 @@ def _selftest(out_dir: str) -> int:
         "libx264": toolset() is not None,  # toolset() only accepts an FFmpeg that has libx264
         "license": win.license.status().short_text if win.license else f"error: {win.license_error}",
         "machine_id": win.license.machine_id if win.license else None,
+        "graphics": __import__("crispclip.core.gpu", fromlist=["graphics"]).graphics().primary,
+        "dlss": __import__("crispclip.core.gpu", fromlist=["graphics"]).graphics().dlss_text,
     }
     print(json.dumps(report, indent=2))
     with open(os.path.join(out_dir, "selftest.json"), "w", encoding="utf-8") as f:
