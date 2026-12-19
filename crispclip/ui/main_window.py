@@ -20,7 +20,11 @@ from ..core import pipeline, updates
 from ..core.encoder import Cancelled
 from ..core.presets import MAX_QUALITY
 from ..core.tools import ToolMissing, find_tool, tool_summary
+from ..licensing import config as shop_config
+from ..licensing import orders as shop_orders
+from ..licensing.manager import LicenseError, LicenseManager
 from . import theme
+from .license_dialog import LicenseDialog
 from .widgets import (Button, CompareTable, DropArea, FadeStack, IssueRow, PropertyList, SmoothProgress, StatusIcon,
                       StepRow, choose_video, clear_layout, label, panel, rounded_pixmap, separator)
 
@@ -100,6 +104,7 @@ class Bridge(QObject):
     finished = Signal(object)
     failed = Signal(str)
     cancelled = Signal()
+    orderChecked = Signal(dict)
     updateFound = Signal(object, bool)
     updateNone = Signal(bool)
     updateError = Signal(str, bool)
@@ -282,6 +287,12 @@ class MainWindow(QMainWindow):
         self.about: AboutDialog | None = None
         self.pending_update: updates.UpdateInfo | None = None
         self.workdir = tempfile.mkdtemp(prefix="crispclip_ui_")
+        try:
+            self.license: LicenseManager | None = LicenseManager()
+            self.license_error = ""
+        except Exception as exc:  # noqa: BLE001 - a broken license file blocks exports with a clear message
+            self.license = None
+            self.license_error = str(exc)
 
         self.bridge = Bridge()
         self.bridge.analyzed.connect(self._on_analyzed)
@@ -291,6 +302,7 @@ class MainWindow(QMainWindow):
         self.bridge.finished.connect(self._on_finished)
         self.bridge.failed.connect(self._on_failed)
         self.bridge.cancelled.connect(self._on_cancelled)
+        self.bridge.orderChecked.connect(self._on_order_checked)
         self.bridge.updateFound.connect(self._on_update_found)
         self.bridge.updateNone.connect(self._on_update_none)
         self.bridge.updateError.connect(self._on_update_error)
@@ -319,6 +331,9 @@ class MainWindow(QMainWindow):
         self.elapsed_timer.setInterval(1000)
         self.elapsed_timer.timeout.connect(self._tick)
 
+        self._refresh_license_ui()
+        if check_updates_on_start:
+            QTimer.singleShot(1500, self._license_startup)
         if check_updates_on_start and self.settings.value("updates/auto", True, type=bool):
             last = self.settings.value("updates/last_check", 0.0, type=float)
             if time.time() - last > UPDATE_INTERVAL_S:
@@ -343,7 +358,10 @@ class MainWindow(QMainWindow):
         self.open_button.clicked.connect(self._open_dialog)
         about = Button("About", "ghost")
         about.clicked.connect(self._show_about)
+        self.license_button = Button("Buy License", "secondary")
+        self.license_button.clicked.connect(lambda: self.open_license())
         lay.addWidget(self.open_button)
+        lay.addWidget(self.license_button)
         lay.addWidget(about)
         return bar
 
@@ -354,6 +372,9 @@ class MainWindow(QMainWindow):
         lay.setContentsMargins(16, 6, 12, 6)
         lay.setSpacing(10)
         lay.addWidget(label(CREDIT_LINE, "Faint"))
+        self.license_label = label("", "Faint")
+        lay.addWidget(label("·", "Faint"))
+        lay.addWidget(self.license_label)
         lay.addStretch(1)
         self.update_note = label("", "UpdateNote")
         self.update_note.setVisible(False)
@@ -586,6 +607,10 @@ class MainWindow(QMainWindow):
         self.go_button.setToolTip("Start (Ctrl+Enter / ⌘↩)")
         self.go_button.clicked.connect(self.start_processing)
         right.addWidget(self.go_button)
+        self.trial_note = label("", "Faint")
+        self.trial_note.setAlignment(Qt.AlignCenter)
+        right.addWidget(self.trial_note)
+        self._refresh_license_ui()
         other = Button("Choose a Different Video", "ghost")
         other.clicked.connect(self._open_dialog)
         right.addWidget(other)
@@ -667,6 +692,8 @@ class MainWindow(QMainWindow):
         if not os.access(self.out_dir, os.W_OK):
             QMessageBox.warning(self, APP_NAME, "CrispClip can't save to that folder. Choose another one.")
             return
+        if not self._license_allows_export():
+            return
         self.busy = True
         a = self.analysis
         self.work_file.setText(os.path.basename(a.info.path))
@@ -746,6 +773,9 @@ class MainWindow(QMainWindow):
 
     def _on_finished(self, result: pipeline.Result) -> None:
         self._stop_work()
+        if self.license:
+            self.license.record_export()
+            self._refresh_license_ui()
         for row in self.step_rows.values():
             row.set_state("done")
         self.progress.glide_to(1000)
@@ -855,6 +885,93 @@ class MainWindow(QMainWindow):
         lay = QVBoxLayout(page)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(scroll(content))
+
+    # ----- license -----
+
+    def _license_allows_export(self) -> bool:
+        if not self.license:
+            QMessageBox.critical(self, APP_NAME, "CrispClip's license data couldn't be read, so exporting is "
+                                                 f"turned off. Reinstall CrispClip.\n\n{self.license_error}")
+            return False
+        status = self.license.status()
+        if status.can_export:
+            return True
+        if status.kind == "clock":
+            QMessageBox.warning(self, APP_NAME, "Your computer's date and time look wrong, so your monthly license "
+                                                "can't be checked. Set the correct date and time, then try again.")
+            return False
+        self.open_license()
+        return bool(self.license and self.license.status().can_export)
+
+    def open_license(self, start: str | None = None) -> None:
+        if not self.license:
+            self._license_allows_export()
+            return
+        dialog = LicenseDialog(self.license, self, start=start)
+        dialog.activated.connect(lambda _s: self._refresh_license_ui())
+        dialog.exec()
+        self._refresh_license_ui()
+
+    def _refresh_license_ui(self) -> None:
+        if not hasattr(self, "license_label"):
+            return
+        if not self.license:
+            self.license_label.setText("License error")
+            return
+        status = self.license.status()
+        self.license_label.setText(status.short_text)
+        active = status.kind == "active"
+        self.license_button.setText("License" if active else ("Renew License" if status.kind == "expired" else "Buy License"))
+        self.license_button.variant = "ghost" if active else "secondary"
+        self.license_button.updateGeometry()
+        self.license_button.update()
+        note = getattr(self, "trial_note", None)
+        if note is not None:
+            try:
+                if status.kind == "trial":
+                    note.setText(f"Free trial: {status.trial_left} of 3 exports left")
+                elif not status.can_export:
+                    note.setText("Free exports used. Buy a license to export.")
+                else:
+                    note.setText("")
+            except RuntimeError:  # the label belonged to a review page that was rebuilt
+                pass
+
+    def _license_startup(self) -> None:
+        """Quietly check cancelled keys and any pending order (online only); remind about renewals."""
+        if not self.license:
+            return
+        lic = self.license
+        order = lic.pending_order()
+        url = shop_config.load().get("orders_url")
+
+        def work():
+            lic.refresh_revoked()
+            if order and order.get("via") == "sheet" and shop_config.is_set(url):
+                try:
+                    self.bridge.orderChecked.emit(shop_orders.status(url, order["order_id"], lic.machine_id))
+                except Exception:  # noqa: BLE001 - offline: try again next launch
+                    pass
+
+        threading.Thread(target=work, daemon=True).start()
+        days = lic.renew_warning()
+        if days is not None:
+            self.update_note.setText(f"Monthly license ends in {max(days, 0)} day(s)")
+            self.update_note.setVisible(True)
+        self._refresh_license_ui()
+
+    def _on_order_checked(self, result: dict) -> None:
+        if result.get("status") == "sent" and result.get("key") and self.license:
+            try:
+                status = self.license.activate(result["key"])
+            except LicenseError:
+                return
+            self._refresh_license_ui()
+            QMessageBox.information(self, APP_NAME, f"Your license is active: {status.short_text}. Thank you!")
+        elif result.get("status") == "rejected" and self.license:
+            self.license.set_pending_order(None)
+            note = f": {result['note']}" if result.get("note") else "."
+            QMessageBox.warning(self, APP_NAME, f"Your order couldn't be confirmed{note} Contact us if you've paid.")
 
     # ----- updates -----
 

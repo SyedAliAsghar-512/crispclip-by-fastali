@@ -26,8 +26,21 @@ def _selftest(out_dir: str) -> int:
     app.processEvents()
     os.makedirs(out_dir, exist_ok=True)
     win.grab().save(os.path.join(out_dir, "selftest_start.png"))
+    def crypto_ok() -> bool:
+        """Sign and verify a throwaway key, proving the bundled crypto library works."""
+        try:
+            from datetime import date
+            from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+            from .licensing import keys
+            k = Ed25519PrivateKey.generate()
+            text, _ = keys.make_key(k, "AB12-CD34-EF56-7890", "lifetime", date.today(), None)
+            return keys.read_key(text, k.public_key(), "AB12-CD34-EF56-7890").plan == "lifetime"
+        except Exception:  # noqa: BLE001
+            return False
+
     report = {
         "app": APP_NAME,
+        "crypto_ok": crypto_ok(),
         "version": VERSION,
         "ffmpeg": find_tool("ffmpeg"),
         "ffprobe": find_tool("ffprobe"),
@@ -35,12 +48,14 @@ def _selftest(out_dir: str) -> int:
         "source": toolset().source if toolset() else None,
         "zscale": has_filter("zscale"),
         "libx264": toolset() is not None,  # toolset() only accepts an FFmpeg that has libx264
+        "license": win.license.status().short_text if win.license else f"error: {win.license_error}",
+        "machine_id": win.license.machine_id if win.license else None,
     }
     print(json.dumps(report, indent=2))
     with open(os.path.join(out_dir, "selftest.json"), "w", encoding="utf-8") as f:
         json.dump(report, f, indent=2)
     win.close()
-    return 0 if report["ffmpeg"] and report["ffprobe"] and report["libx264"] else 1
+    return 0 if report["ffmpeg"] and report["ffprobe"] and report["libx264"] and report["crypto_ok"] else 1
 
 
 def main() -> int:

@@ -1,0 +1,73 @@
+{
+  "_help": "Shop settings. Fill the three PASTE_ lines (see server/SETUP.md). Prices are in PKR.",
+  "plans": {
+    "monthly": {
+      "name": "Monthly",
+      "price": 1000,
+      "days": 30
+    },
+    "lifetime": {
+      "name": "Lifetime",
+      "price": 10000,
+      "days": null
+    }
+  },
+  "default_plan": "monthly",
+  "trial_exports": 3,
+  "payment": {
+    "bank": "NayaPay",
+    "account_title": "Syed Ali Asghar",
+    "iban": "PASTE_YOUR_IBAN_HERE",
+    "note": "Send the exact amount in PKR. Buyers abroad: your bank converts it."
+  },
+  "orders_url": "PASTE_YOUR_ORDER_SHEET_URL_HERE",
+  "support_email": "PASTE_YOUR_SUPPORT_EMAIL_HERE",
+  "revoked_url": "https://syedaliasghar-512.github.io/crispclip/revoked.json",
+  "rates_url": "https://syedaliasghar-512.github.io/crispclip/rates.json",
+  "public_key": "oXDhdC1yvVGbdoBIy6OktWZ0mKehDcIOoFervUr87hk=",
+  "fallback_rates": {
+    "USD": 0.003613,
+    "EUR": 0.003385,
+    "GBP": 0.002828,
+    "AED": 0.013267,
+    "SAR": 0.013547,
+    "QAR": 0.01315,
+    "KWD": 0.001124,
+    "OMR": 0.001389,
+    "BHD": 0.001358,
+    "CAD": 0.00521,
+    "AUD": 0.005595,
+    "INR": 0.333474,
+    "BDT": 0.450059,
+    "MYR": 0.015119,
+    "SGD": 0.004706,
+    "TRY": 0.185468,
+    "JPY": 0.584389,
+    "CNY": 0.024245,
+    "NZD": 0.006752,
+    "CHF": 0.003141,
+    "SEK": 0.038154,
+    "NOK": 0.036183,
+    "DKK": 0.025317,
+    "ZAR": 0.063853,
+    "EGP": 0.195585,
+    "NGN": 4.993292,
+    "KES": 0.471556,
+    "IDR": 66.393039,
+    "PHP": 0.231527,
+    "THB": 0.123655,
+    "HKD": 0.028299,
+    "KRW": 4.862098,
+    "LKR": 1.207067,
+    "NPR": 0.533557,
+    "AFN": 0.241791,
+    "IRR": 7330.097087,
+    "IQD": 5.478562,
+    "JOD": 0.002561,
+    "BRL": 0.020497,
+    "MXN": 0.071972,
+    "RUB": 0.301319,
+    "PLN": 0.015018
+  },
+  "fallback_rates_date": "Sat, 19 Dec 2026 00:02:31 +0000"
+}

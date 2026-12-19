@@ -20,6 +20,17 @@ Open a video and CrispClip:
 
 Files are saved as `output.mp4`, then `output1.mp4`, `output2.mp4` and so on, so nothing is overwritten.
 
+## Selling (free licensing)
+
+- **3 free exports per computer**, then **Monthly Rs 1,000** (30 days) or **Lifetime Rs 10,000**.
+- Buyers pay by bank transfer (NayaPay, Raast, any bank) to the IBAN shown in **Buy License**, then send the order
+  from the app. Orders land in your **Google Sheet** and email you.
+- **CrispClip Key Maker** (`python -m keymaker`, your computer only) approves an order: it signs a key locked to the
+  buyer's Machine ID and the sheet emails it. The app picks it up automatically, or the buyer pastes it.
+- Keys are Ed25519-signed and checked **offline**. Monthly keys carry their end date; renewals add 30 days to the
+  time left. Cancelled keys are listed in the website's `revoked.json`, which apps check daily when online.
+- Cost: nothing. Setup: [server/SETUP.md](server/SETUP.md).
+
 ## Analysis checks
 
 | Check | Level | Why it matters |

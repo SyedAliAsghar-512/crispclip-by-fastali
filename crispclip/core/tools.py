@@ -7,6 +7,7 @@ Order: the copy bundled inside the app, then an FFmpeg already installed on the 
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -90,7 +91,14 @@ def _usable(ffmpeg: str) -> str | None:
     if "libx264" not in _quick([ffmpeg, "-hide_banner", "-encoders"]):
         return None
     first = (_quick([ffmpeg, "-hide_banner", "-version"]).splitlines() or ["unknown"])[0]
-    return first.replace("ffmpeg version ", "").split(" Copyright")[0].strip() or "unknown"
+    version = first.replace("ffmpeg version ", "").split(" Copyright")[0].strip()
+    # Builds decorate the number ("n9.1-3-gab12-20261219", "9.1-essentials_build-www.gyan.dev",
+    # "N-122320-g38e89fe502-https://..."); keep just "9.1" or "N-122320".
+    release = re.match(r"^n?(\d+(?:\.\d+)+)", version)
+    if release:
+        return release.group(1)
+    nightly = re.match(r"^(N-\d+)", version)
+    return nightly.group(1) if nightly else (version[:20] or "unknown")
 
 
 @lru_cache(maxsize=None)

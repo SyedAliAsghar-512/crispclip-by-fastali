@@ -9,3 +9,8 @@ release/
 dmg_root/
 bin/
 .DS_Store
+
+# Key Maker secrets never belong in the repo
+*.pem
+signing_key*
+issued_keys.csv

@@ -1,0 +1,101 @@
+"""License keys: a small signed record (plan, dates, computer), checked offline with a public key.
+
+Only the Key Maker holds the private key, so keys can't be forged; the signature also makes
+any edit to a key detectable.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import os
+import re
+import struct
+from dataclasses import dataclass
+from datetime import date, timedelta
+
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+
+VERSION = 1
+EPOCH = date(2026, 1, 1)
+PLANS = {1: "monthly", 2: "lifetime"}
+PLAN_CODES = {v: k for k, v in PLANS.items()}
+PAYLOAD = struct.Struct(">BB4sHH8s")  # version, plan, key id, issued day, expiry day (0 = never), machine
+PREFIX = "CRISP"
+
+
+class KeyError_(ValueError):
+    """A key that is malformed, forged, for another computer, or otherwise unusable."""
+
+
+@dataclass(frozen=True)
+class License:
+    plan: str
+    key_id: str
+    issued: date
+    expires: date | None
+    machine_tag: bytes
+
+    def is_expired(self, today: date) -> bool:
+        return self.expires is not None and today > self.expires
+
+
+def machine_tag(machine_id: str) -> bytes:
+    return hashlib.sha256(("crispclip-key-v1:" + machine_id).encode("utf-8")).digest()[:8]
+
+
+def _days(d: date) -> int:
+    return (d - EPOCH).days
+
+
+def _date(n: int) -> date:
+    return EPOCH + timedelta(days=n)
+
+
+def format_key(raw: bytes) -> str:
+    text = base64.b32encode(raw).decode("ascii").rstrip("=")
+    groups = [text[i:i + 6] for i in range(0, len(text), 6)]
+    return PREFIX + "-" + "-".join(groups)
+
+
+def parse_key_text(text: str) -> bytes:
+    cleaned = re.sub(r"[^A-Za-z2-7]", "", text or "").upper()
+    if cleaned.startswith(PREFIX):
+        cleaned = cleaned[len(PREFIX):]
+    try:
+        return base64.b32decode(cleaned + "=" * (-len(cleaned) % 8))
+    except Exception as exc:  # noqa: BLE001
+        raise KeyError_("That doesn't look like a CrispClip key. Copy the whole key from the email.") from exc
+
+
+def make_key(private_key: Ed25519PrivateKey, machine_id: str, plan: str, issued: date,
+             expires: date | None, key_id: bytes | None = None) -> tuple[str, str]:
+    """Return (key text, key id). Used by the Key Maker only."""
+    key_id = key_id or os.urandom(4)
+    payload = PAYLOAD.pack(VERSION, PLAN_CODES[plan], key_id, _days(issued),
+                           _days(expires) if expires else 0, machine_tag(machine_id))
+    return format_key(payload + private_key.sign(payload)), "K-" + key_id.hex().upper()
+
+
+def read_key(text: str, public_key: Ed25519PublicKey, machine_id: str) -> License:
+    raw = parse_key_text(text)
+    if len(raw) != PAYLOAD.size + 64:
+        raise KeyError_("That key is incomplete. Copy the whole key from the email.")
+    payload, signature = raw[:PAYLOAD.size], raw[PAYLOAD.size:]
+    try:
+        public_key.verify(signature, payload)
+    except InvalidSignature as exc:
+        raise KeyError_("That key isn't valid. Check you copied all of it.") from exc
+    version, plan_code, key_id, issued, expires, tag = PAYLOAD.unpack(payload)
+    if version != VERSION or plan_code not in PLANS:
+        raise KeyError_("This key is for a different version of CrispClip.")
+    if tag != machine_tag(machine_id):
+        raise KeyError_("This key was made for a different computer. Each key works on the computer whose "
+                        "Machine ID was sent with the order.")
+    return License(PLANS[plan_code], "K-" + key_id.hex().upper(), _date(issued),
+                   _date(expires) if expires else None, tag)
+
+
+def public_key_from_b64(text: str) -> Ed25519PublicKey:
+    return Ed25519PublicKey.from_public_bytes(base64.b64decode(text))

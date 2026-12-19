@@ -6,6 +6,11 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+# Tests never read or write this computer's real license state or Key Maker files.
+import tempfile  # noqa: E402
+os.environ.setdefault("CRISPCLIP_STATE_DIRS", tempfile.mkdtemp(prefix="cc_test_state_"))
+os.environ.setdefault("CRISPCLIP_KEYMAKER_DIR", tempfile.mkdtemp(prefix="cc_test_keymaker_"))
+
 from crispclip.core.tools import find_tool  # noqa: E402
 
 needs_ffmpeg = pytest.mark.skipif(not (find_tool("ffmpeg") and find_tool("ffprobe")),
