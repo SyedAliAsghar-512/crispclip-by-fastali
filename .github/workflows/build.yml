@@ -59,16 +59,25 @@ jobs:
         id: week
         run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/cache@v4
+      - id: ffcache
+        uses: actions/cache/restore@v4
         with:
           path: bin
           key: ffmpeg-${{ matrix.target }}-${{ steps.week.outputs.week }}
           restore-keys: ffmpeg-${{ matrix.target }}-
 
-      - name: Get FFmpeg (skipped when the cached copy works)
+      - id: fetch
+        name: Get FFmpeg (skipped when the cached copy works)
         run: python scripts/fetch_ffmpeg.py ${{ matrix.target }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # Save FFmpeg as soon as it's downloaded, even if a later step fails.
+      - if: always() && steps.fetch.outcome == 'success' && steps.ffcache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: bin
+          key: ffmpeg-${{ matrix.target }}-${{ steps.week.outputs.week }}
 
       - name: Run tests
         run: python -m pytest -q

@@ -17,6 +17,7 @@ import re
 import stat
 import subprocess
 import sys
+import time
 import urllib.request
 import zipfile
 
@@ -54,7 +55,7 @@ def windows() -> None:
     headers = {"Accept": "application/vnd.github+json"}
     if os.environ.get("GITHUB_TOKEN"):
         headers["Authorization"] = f"Bearer {os.environ['GITHUB_TOKEN']}"
-    data, _ = get("https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/tags/latest", headers)
+    data, _ = _with_retries(lambda: get("https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/tags/latest", headers))
     assets = json.loads(data)["assets"]
     pattern = re.compile(r"^ffmpeg-n(\d+(?:\.\d+)*)-latest-win64-gpl-\1\.zip$")
     candidates = []
@@ -66,22 +67,46 @@ def windows() -> None:
         raise SystemExit("No release-branch win64 GPL build found at BtbN/FFmpeg-Builds")
     version, asset = max(candidates, key=lambda c: c[0])
     print(f"Windows FFmpeg {'.'.join(map(str, version))}: {asset['name']}")
-    blob, _ = get(asset["browser_download_url"])
+    blob, _ = _with_retries(lambda: get(asset["browser_download_url"]))
     print(f"  sha256 {hashlib.sha256(blob).hexdigest()}")
     extract(blob, ["ffmpeg.exe", "ffprobe.exe"])
 
 
+# Known-good builds to fall back on when the "latest" redirects are briefly unavailable.
+PINNED_MAC = {
+    "amd64": "https://ffmpeg.martin-riedl.de/download/macos/amd64/1795212433_9.1",
+    "arm64": "https://ffmpeg.martin-riedl.de/download/macos/arm64/1795207104_9.1",
+}
+
+
+def _with_retries(fn, attempts: int = 4, wait: float = 15.0):
+    last = None
+    for i in range(attempts):
+        try:
+            return fn()
+        except Exception as exc:  # noqa: BLE001 - network hiccups and brief 404s while files are re-published
+            last = exc
+            if i < attempts - 1:
+                print(f"  attempt {i + 1} failed ({exc}); retrying in {wait:.0f}s")
+                time.sleep(wait)
+    raise last
+
+
 def macos(arch: str) -> None:
     base = "https://ffmpeg.martin-riedl.de/redirect/latest/macos"
+    sources = []
     for channel in ("release", "snapshot"):
+        sources.append((channel, lambda c=channel: resolve(f"{base}/{arch}/{c}/ffprobe.zip").rsplit("/", 1)[0]))
+    sources.append(("pinned 9.1", lambda: PINNED_MAC[arch]))
+    for name, folder_of in sources:
         try:
-            probe_url = resolve(f"{base}/{arch}/{channel}/ffprobe.zip")
-            folder = probe_url.rsplit("/", 1)[0]
-            ffmpeg_blob, _ = get(folder + "/ffmpeg.zip")
-            probe_blob, _ = get(probe_url)
+            def fetch_both():
+                folder = folder_of()
+                return folder, get(folder + "/ffmpeg.zip")[0], get(folder + "/ffprobe.zip")[0]
+            folder, ffmpeg_blob, probe_blob = _with_retries(fetch_both)
             break
-        except Exception as exc:  # noqa: BLE001 - try the next channel
-            print(f"  {channel} channel unavailable: {exc}")
+        except Exception as exc:  # noqa: BLE001 - try the next source
+            print(f"  {name} unavailable: {exc}")
     else:
         raise SystemExit("Could not download FFmpeg for macOS " + arch)
     print(f"macOS FFmpeg ({arch}) from {folder}")
