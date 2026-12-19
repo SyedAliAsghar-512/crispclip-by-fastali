@@ -16,11 +16,12 @@ import sys
 
 SEAL = b"crispclip-state-v1|7f3c9a1e"
 IS_WINDOWS = os.name == "nt"
+FROZEN = bool(getattr(sys, "frozen", False))  # the packaged app
 REG_PATH = r"Software\FastAli\CrispClip"
 
 
 def default_paths() -> list[str]:
-    override = os.environ.get("CRISPCLIP_STATE_DIRS")  # tests only
+    override = None if FROZEN else os.environ.get("CRISPCLIP_STATE_DIRS")  # tests only
     if override:
         return [os.path.join(d, "license.dat") for d in override.split(os.pathsep) if d]
     home = os.path.expanduser("~")
@@ -41,7 +42,7 @@ class Store:
     def __init__(self, machine_id: str, paths: list[str] | None = None, use_registry: bool | None = None):
         self.key = hashlib.sha256(SEAL + machine_id.encode("utf-8")).digest()
         self.paths = paths or default_paths()
-        self.use_registry = IS_WINDOWS and not os.environ.get("CRISPCLIP_STATE_DIRS") if use_registry is None \
+        self.use_registry = IS_WINDOWS and (FROZEN or not os.environ.get("CRISPCLIP_STATE_DIRS")) if use_registry is None \
             else use_registry
 
     # --- sealing ---
@@ -81,14 +82,15 @@ class Store:
 
     def load(self) -> dict:
         copies = self._read_all()
-        state = {"trial_used": 0, "last_seen": 0.0, "key": None, "activated_at": 0.0, "revoked": [],
-                 "revoked_checked": 0.0, "pending_order": None, "tampered": False}
+        state = {"trial_used": 0, "last_seen": 0.0, "key": None, "activated_at": 0.0, "revoked": [], "moved": [],
+                 "revoked_checked": 0.0, "pending_order": None, "trial_unsynced": 0, "tampered": False}
         best_key_time = -1.0
         for c in copies:
             if c.get("tampered"):
                 state["tampered"] = True
                 continue
             state["trial_used"] = max(state["trial_used"], int(c.get("trial_used", 0)))
+            state["trial_unsynced"] = max(state["trial_unsynced"], int(c.get("trial_unsynced", 0)))
             state["last_seen"] = max(state["last_seen"], float(c.get("last_seen", 0.0)))
             if c.get("key") and float(c.get("activated_at", 0.0)) > best_key_time:
                 best_key_time = float(c.get("activated_at", 0.0))
@@ -96,6 +98,7 @@ class Store:
             if float(c.get("revoked_checked", 0.0)) >= state["revoked_checked"]:
                 state["revoked_checked"] = float(c.get("revoked_checked", 0.0))
                 state["revoked"] = list(c.get("revoked", []))
+                state["moved"] = list(c.get("moved", []))
             if c.get("pending_order"):
                 state["pending_order"] = c["pending_order"]
         return state

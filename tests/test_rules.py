@@ -62,7 +62,6 @@ def test_clean_source_findings():
     found = titles(review(info(), STEADY, 0.95, plan_output(info(), MAX_QUALITY), MAX_QUALITY, True))
     assert found["Resolution is 1080p"] == GOOD
     assert found["Steady frame timing (60 fps)"] == GOOD
-    assert found["Viewers need about 24 Mbps internet"] == INFO
     assert not any(level == PROBLEM for level in found.values())
 
 
@@ -89,7 +88,8 @@ def test_low_bitrate_and_stutter_are_warnings():
     assert found["Uneven frame timing (stutter)"] == WARNING
 
 
-def test_small_source_plays_on_slower_internet():
-    src = info(width=1280, height=720, avg_fps=30, r_fps=30)
-    found = titles(review(src, STEADY, None, plan_output(src), MAX_QUALITY, True))
-    assert any(title.startswith("Plays on about") and level == GOOD for title, level in found.items())
+def test_no_viewer_internet_speed_notes():
+    for src in (info(), info(width=1280, height=720, avg_fps=30, r_fps=30)):
+        found = titles(review(src, STEADY, None, plan_output(src), MAX_QUALITY, True))
+        assert not any("internet" in title.lower() or "Mbps" in title and "bitrate" not in title.lower()
+                       for title in found)

@@ -53,8 +53,8 @@ def normalize(machine_id: str) -> str:
 
 @lru_cache(maxsize=None)
 def machine_id() -> str:
-    override = os.environ.get("CRISPCLIP_MACHINE_ID")  # tests only
-    if override:
+    override = os.environ.get("CRISPCLIP_MACHINE_ID")  # tests only: ignored in the packaged app
+    if override and not getattr(sys, "frozen", False):
         return normalize(override)
     digest = hashlib.sha256((SALT + _raw_id()).encode("utf-8")).hexdigest().upper()[:16]
     return normalize(digest)

@@ -84,7 +84,8 @@ def _raw_public(public_key) -> bytes:
     return public_key.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
 
 
-def read_key(text: str, public_key, machine_id: str) -> License:
+def inspect_key(text: str, public_key) -> License:
+    """Check the signature and read the key, whichever computer it was made for."""
     raw = parse_key_text(text)
     if len(raw) != PAYLOAD.size + 64:
         raise KeyError_("That key is incomplete. Copy the whole key from the email.")
@@ -94,11 +95,24 @@ def read_key(text: str, public_key, machine_id: str) -> License:
     version, plan_code, key_id, issued, expires, tag = PAYLOAD.unpack(payload)
     if version != VERSION or plan_code not in PLANS:
         raise KeyError_("This key is for a different version of CrispClip.")
-    if tag != machine_tag(machine_id):
-        raise KeyError_("This key was made for a different computer. Each key works on the computer whose "
-                        "Machine ID was sent with the order.")
     return License(PLANS[plan_code], "K-" + key_id.hex().upper(), _date(issued),
                    _date(expires) if expires else None, tag)
+
+
+class OtherComputerKey(KeyError_):
+    """A genuine key made for another computer (it can be moved here)."""
+
+    def __init__(self, lic: License):
+        super().__init__("This key was made for a different computer. Each key works on the computer whose "
+                         "Machine ID was sent with the order.")
+        self.license = lic
+
+
+def read_key(text: str, public_key, machine_id: str) -> License:
+    lic = inspect_key(text, public_key)
+    if lic.machine_tag != machine_tag(machine_id):
+        raise OtherComputerKey(lic)
+    return lic
 
 
 def public_key_from_b64(text: str) -> bytes:

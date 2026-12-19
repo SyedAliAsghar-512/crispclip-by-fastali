@@ -130,20 +130,13 @@ def review(info: MediaInfo, timing: FrameTiming | None, detail: float | None,
                     "In the TikTok feed it shows with black bars above and below. That's fine for "
                     "gameplay, but vertical 9:16 fills the whole screen."))
 
-    # Size, length and playback speed
+    # Size and length
     gb = plan.est_bytes / 1e9
     if gb > 1.5:
         add(Finding(WARNING, f"Large output (about {gb:.1f} GB)",
                     "Long videos take a long time to upload, and the HD step needs free memory "
                     "about three times the file size.",
                     "Trim the clip to the part you want to post."))
-    if plan.viewer_mbps >= 15:
-        add(Finding(INFO, f"Viewers need about {plan.viewer_mbps} Mbps internet",
-                    "TikTok plays this exact file and doesn't make smaller copies. Wi-Fi and 4G/5G play it "
-                    "smoothly; very slow mobile data may pause to load."))
-    else:
-        add(Finding(GOOD, f"Plays on about {plan.viewer_mbps} Mbps internet",
-                    "Most 4G connections can play this without pauses."))
 
     out.sort(key=lambda f: LEVEL_ORDER[f.level])
     return out

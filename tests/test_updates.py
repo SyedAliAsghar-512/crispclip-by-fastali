@@ -134,11 +134,11 @@ def test_update_window_has_no_skip_and_required_quits():
     from PySide6.QtCore import QSettings
     info = updates.UpdateInfo(version="9.0.0", notes="x", page_url="https://example.invalid", asset_name=None,
                               asset_url=None, asset_size=0, asset_sha256=None)
-    dialog = UpdateDialog(info, QSettings("CrispClipTest", "t"))
+    dialog = UpdateDialog(info, QSettings(QSettings.defaultFormat(), QSettings.UserScope, "CrispClipTest", "t"))
     texts = [b.text() for b in dialog.findChildren(Button)]
     assert not any("Skip" in t for t in texts) and "Later" in texts
     info.required = True
-    dialog = UpdateDialog(info, QSettings("CrispClipTest", "t"))
+    dialog = UpdateDialog(info, QSettings(QSettings.defaultFormat(), QSettings.UserScope, "CrispClipTest", "t"))
     assert "Quit CrispClip" in [b.text() for b in dialog.findChildren(Button)]
 
 

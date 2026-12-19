@@ -1,6 +1,13 @@
 """What's new in each version, shown once after an update (newest first)."""
 
 NOTES = {
+    "1.1.4": [
+        "New Settings: choose where exports are saved, check for updates, see your license and more.",
+        "Your license at a glance: plan, days left, end date and key ID. Renew any time: renewals add 30 days "
+        "on top of the days you have left.",
+        "New computer? Move your license to it from Settings > License.",
+        "Check for Updates and Choose Different Video are now in the top bar.",
+    ],
     "1.1.3": [
         "Fixed on Mac: sending an order and checking for updates no longer say they couldn't reach the server.",
         "Updates now come from the CrispClip website, faster and more reliable.",

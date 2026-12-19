@@ -50,6 +50,14 @@ def submit(url: str, *, name: str, email: str, phone: str, plan: str, amount_pkr
     return _call(url, payload)["order_id"]
 
 
+def transfer(url: str, *, name: str, email: str, old_key: str, old_key_id: str, plan: str,
+             expires: str | None, machine_id: str) -> str:
+    """Ask to move a license to this computer. Returns the order ID; the new key arrives like a purchase."""
+    return _call(url, {"action": "transfer", "name": name.strip(), "email": email.strip(), "old_key": old_key,
+                       "old_key_id": old_key_id, "plan": plan, "expires": expires or "", "machine_id": machine_id,
+                       "app_version": VERSION})["order_id"]
+
+
 def status(url: str, order_id: str, machine_id: str) -> dict:
     """Returns {"status": "pending"|"sent"|"rejected", "key": str|None, "note": str}."""
     data = _call(url, {"action": "status", "order_id": order_id, "machine_id": machine_id})

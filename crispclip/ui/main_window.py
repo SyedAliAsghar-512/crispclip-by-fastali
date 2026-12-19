@@ -1,4 +1,4 @@
-"""The CrispClip window: open, analyze, export, done. Plus About and software updates."""
+"""The CrispClip window: open, analyze, export, done. Plus settings, license and software updates."""
 
 from __future__ import annotations
 
@@ -22,17 +22,19 @@ from ..core.encoder import Cancelled
 from ..core.presets import MAX_QUALITY
 from ..core.tools import ToolMissing, find_tool, tool_summary
 from ..licensing import config as shop_config
+from ..licensing import fingerprint
 from ..licensing import orders as shop_orders
+from ..licensing import trial as trial_server
 from ..licensing.manager import LicenseError, LicenseManager
 from . import theme
 from .license_dialog import LicenseDialog
+from .settings_dialog import SettingsDialog, default_out_dir
 from .widgets import (Button, CompareTable, DropArea, FadeStack, IssueRow, PropertyList, SmoothProgress, StatusIcon,
                       StepRow, choose_video, clear_layout, label, panel, rounded_pixmap, separator)
 
 TIKTOK_STUDIO_URL = "https://www.tiktok.com/tiktokstudio/upload"
 IS_MAC = sys.platform == "darwin"
 IS_WINDOWS = os.name == "nt"
-UPDATE_INTERVAL_S = 24 * 3600
 
 
 def fmt_size(n: int) -> str:
@@ -109,6 +111,7 @@ class Bridge(QObject):
     updateFound = Signal(object, bool)
     updateNone = Signal(bool)
     updateError = Signal(str, bool)
+    trialChecked = Signal(dict)
 
 
 class UpdateDialog(QDialog):
@@ -235,60 +238,6 @@ class UpdateDialog(QDialog):
             parent.close()
 
 
-class AboutDialog(QDialog):
-    def __init__(self, window: "MainWindow"):
-        super().__init__(window)
-        self.setWindowTitle(f"About {APP_NAME}")
-        self.setFixedWidth(440)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(24, 22, 24, 18)
-        lay.setSpacing(6)
-        icon = QLabel()
-        icon.setPixmap(theme.icon_pixmap(72))
-        lay.addWidget(icon, 0, Qt.AlignHCenter)
-        name = label(APP_NAME, "PageTitle")
-        name.setAlignment(Qt.AlignCenter)
-        lay.addWidget(name)
-        ver = label(f"Version {VERSION}", "Muted")
-        ver.setAlignment(Qt.AlignCenter)
-        lay.addWidget(ver)
-        credit = label(CREDIT_LINE, "Strong")
-        credit.setAlignment(Qt.AlignCenter)
-        lay.addSpacing(6)
-        lay.addWidget(credit)
-        info = label("Prepares gameplay videos for full-quality TikTok uploads: checks the video, fixes frame "
-                     "timing, exports 1080p H.264 and applies the HD upload patch.", "Muted", wrap=True)
-        info.setAlignment(Qt.AlignCenter)
-        lay.addSpacing(4)
-        lay.addWidget(info)
-        g = gpu.graphics()
-        system = label(f"Graphics: {g.primary}<br>{g.dlss_text}", "Faint", wrap=True)
-        system.setAlignment(Qt.AlignCenter)
-        lay.addSpacing(4)
-        lay.addWidget(system)
-        legal = label(f"{tool_summary()} (GPL) · tiktok-lossless-upload (MIT) · Qt for Python (LGPL)<br>"
-                      f"Not affiliated with TikTok. © 2026 {DEVELOPER}", "Faint", wrap=True)
-        legal.setAlignment(Qt.AlignCenter)
-        lay.addSpacing(8)
-        lay.addWidget(legal)
-        lay.addSpacing(12)
-        self.update_status = label("", "Muted", wrap=True)
-        self.update_status.setAlignment(Qt.AlignCenter)
-        lay.addWidget(self.update_status)
-        row = QHBoxLayout()
-        news = Button("What's New", "ghost")
-        news.clicked.connect(lambda: window.show_whats_new())
-        check = Button("Check for Updates", "secondary")
-        check.clicked.connect(lambda: (self.update_status.setText("Checking…"), window.check_updates(manual=True)))
-        close = Button("Close", "primary")
-        close.clicked.connect(self.accept)
-        row.addWidget(news)
-        row.addWidget(check)
-        row.addStretch(1)
-        row.addWidget(close)
-        lay.addLayout(row)
-
-
 class MainWindow(QMainWindow):
     def __init__(self, check_updates_on_start: bool = True):
         super().__init__()
@@ -297,14 +246,15 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(1040, 700)
         self.resize(1240, 820)
 
-        self.settings = QSettings("FastAli", "CrispClip")
+        self.settings = QSettings(QSettings.defaultFormat(), QSettings.UserScope, "FastAli", "CrispClip")
         self.analysis: pipeline.Analysis | None = None
         self.out_dir: str | None = self.settings.value("output/folder", "", type=str) or None
         self.cancel_event: threading.Event | None = None
         self.busy = False
         self.work_started = 0.0
-        self.about: AboutDialog | None = None
+        self.settings_dialog: SettingsDialog | None = None
         self.pending_update: updates.UpdateInfo | None = None
+        self.checking_updates = False
         self.workdir = tempfile.mkdtemp(prefix="crispclip_ui_")
         try:
             self.license: LicenseManager | None = LicenseManager()
@@ -325,6 +275,7 @@ class MainWindow(QMainWindow):
         self.bridge.updateFound.connect(self._on_update_found)
         self.bridge.updateNone.connect(self._on_update_none)
         self.bridge.updateError.connect(self._on_update_error)
+        self.bridge.trialChecked.connect(self._on_trial_checked)
 
         root = QWidget()
         root.setObjectName("Root")
@@ -345,6 +296,8 @@ class MainWindow(QMainWindow):
         for page in (self.empty_page, self.analyzing_page, self.review_page, self.working_page, self.done_page):
             self.stack.addWidget(page)
         self.stack.setCurrentWidget(self.empty_page)
+        self.stack.currentChanged.connect(lambda _i: self._update_toolbar())
+        self._update_toolbar()
         self._shortcuts()
         self.elapsed_timer = QTimer(self)
         self.elapsed_timer.setInterval(1000)
@@ -371,17 +324,23 @@ class MainWindow(QMainWindow):
         lay.addWidget(label(APP_SHORT, "AppName"))
         lay.addWidget(label("By FastAli", "AppSub"))
         lay.addStretch(1)
-        self.open_button = Button("Open Video…", "secondary")
-        self.open_button.setToolTip("Open a video (Ctrl+O / ⌘O)")
-        self.open_button.clicked.connect(self._open_dialog)
-        about = Button("About", "ghost")
-        about.clicked.connect(self._show_about)
+        self.change_video_btn = Button("Choose Different Video…", "secondary")
+        self.change_video_btn.setToolTip("Open another video (Ctrl+O / ⌘O)")
+        self.change_video_btn.clicked.connect(self._open_dialog)
         self.license_button = Button("Buy License", "secondary")
         self.license_button.clicked.connect(lambda: self.open_license())
-        lay.addWidget(self.open_button)
-        lay.addWidget(self.license_button)
-        lay.addWidget(about)
+        self.update_btn = Button("Check for Updates", "ghost")
+        self.update_btn.clicked.connect(self._update_clicked)
+        self.settings_btn = Button("Settings", "ghost")
+        self.settings_btn.setToolTip("Settings (Ctrl+, / ⌘,)")
+        self.settings_btn.clicked.connect(lambda: self.open_settings())
+        for b in (self.change_video_btn, self.license_button, self.update_btn, self.settings_btn):
+            lay.addWidget(b)
         return bar
+
+    def _update_toolbar(self) -> None:
+        self.change_video_btn.setVisible(self.stack.currentWidget() in (self.review_page, self.done_page)
+                                         and not self.busy)
 
     def _build_statusbar(self) -> QWidget:
         bar = QFrame()
@@ -390,9 +349,6 @@ class MainWindow(QMainWindow):
         lay.setContentsMargins(16, 6, 12, 6)
         lay.setSpacing(10)
         lay.addWidget(label(CREDIT_LINE, "Faint"))
-        self.license_label = label("", "Faint")
-        lay.addWidget(label("·", "Faint"))
-        lay.addWidget(self.license_label)
         lay.addStretch(1)
         self.update_note = label("", "UpdateNote")
         self.update_note.setVisible(False)
@@ -400,11 +356,7 @@ class MainWindow(QMainWindow):
         self.veyra_stop.setVisible(False)
         self.veyra_stop.clicked.connect(lambda: self._stop_veyra_watch())
         lay.addWidget(self.veyra_stop)
-        self.update_button = Button("Update…", "ghost")
-        self.update_button.setVisible(False)
-        self.update_button.clicked.connect(self._open_update_dialog)
         lay.addWidget(self.update_note)
-        lay.addWidget(self.update_button)
         tools = label(f"{tool_summary()}  ·  v{VERSION}  ·  Not affiliated with TikTok", "Faint")
         lay.addWidget(tools)
         return bar
@@ -415,6 +367,7 @@ class MainWindow(QMainWindow):
         QShortcut(QKeySequence(Qt.CTRL | Qt.Key_Enter), self, activated=self.start_processing)
         QShortcut(QKeySequence(Qt.Key_Escape), self, activated=self.cancel_processing)
         QShortcut(QKeySequence.New, self, activated=self._new_export)
+        QShortcut(QKeySequence(Qt.CTRL | Qt.Key_Comma), self, activated=lambda: self.open_settings())
 
     # ----- empty -----
 
@@ -507,8 +460,7 @@ class MainWindow(QMainWindow):
     def _on_analyzed(self, analysis: pipeline.Analysis) -> None:
         self.busy = False
         self.analysis = analysis
-        if not self.out_dir or not os.path.isdir(self.out_dir):
-            self.out_dir = os.path.dirname(os.path.abspath(analysis.info.path))
+        self.out_dir = default_out_dir(self.settings, analysis.info.path)
         self._build_review()
         self.stack.fade_to(self.review_page)
 
@@ -602,7 +554,6 @@ class MainWindow(QMainWindow):
             ("Audio", f"AAC {plan.audio_kbps} kbps, 48 kHz stereo"),
             ("HD upload patch", "On"),
             ("Estimated size", fmt_size(plan.est_bytes)),
-            ("Viewer speed", f"about {plan.viewer_mbps} Mbps"),
         ], key_width=110))
         g = gpu.graphics()
         olay.addWidget(separator())
@@ -634,6 +585,7 @@ class MainWindow(QMainWindow):
         dlay.addWidget(self.name_note)
         self.keep_normal = QCheckBox("Also save an unpatched copy")
         self.keep_normal.setToolTip("A normal MP4 for Instagram, YouTube or editing")
+        self.keep_normal.setChecked(self.settings.value("output/keep_normal", False, type=bool))
         dlay.addWidget(self.keep_normal)
         right.addWidget(dest)
 
@@ -645,9 +597,6 @@ class MainWindow(QMainWindow):
         self.trial_note.setAlignment(Qt.AlignCenter)
         right.addWidget(self.trial_note)
         self._refresh_license_ui()
-        other = Button("Choose a Different Video", "ghost")
-        other.clicked.connect(self._open_dialog)
-        right.addWidget(other)
         right.addStretch(1)
         row.addWidget(right_box, 0, Qt.AlignTop)
 
@@ -665,6 +614,7 @@ class MainWindow(QMainWindow):
         if path:
             self.out_dir = path
             self.settings.setValue("output/folder", path)
+            self.settings.setValue("output/mode", "folder")
             self.path_field.setText(path)
             self.path_field.setCursorPosition(0)
             self._update_name_note()
@@ -731,9 +681,73 @@ class MainWindow(QMainWindow):
             return
         if not self._license_allows_export():
             return
+        if self.license.status().kind == "trial" and shop_config.is_set(shop_config.load().get("orders_url")):
+            self._check_trial_then_export()
+            return
+        self._begin_export()
+
+    def _check_trial_then_export(self) -> None:
+        """Free exports are counted per computer on the order server, so reinstalling doesn't reset them."""
+        self.go_button.setEnabled(False)
+        self.go_button.setText("Checking free exports…")
+        lic, url = self.license, shop_config.load()["orders_url"]
+
+        def work():
+            try:
+                ids = fingerprint.hardware_ids()
+                sent = 0
+                for _ in range(min(lic.trial_unsynced(), 3)):  # exports made while offline
+                    trial_server.call(url, ids, use=True)
+                    sent += 1
+                result = trial_server.call(url, ids, use=False)
+                self.bridge.trialChecked.emit({"ok": True, "sent": sent, **result})
+            except trial_server.TrialNotSupported:
+                self.bridge.trialChecked.emit({"ok": True, "unsupported": True})
+            except Exception as exc:  # noqa: BLE001 - shown to the user
+                self.bridge.trialChecked.emit({"ok": False, "error": str(exc)})
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_trial_checked(self, result: dict) -> None:
+        try:
+            self.go_button.setEnabled(True)
+            self.go_button.setText("Start Export")
+        except RuntimeError:  # the review page was rebuilt meanwhile
+            return
+        if not result.get("ok"):
+            QMessageBox.warning(self, APP_NAME, result.get("error", "Couldn't check your free exports."))
+            return
+        if not result.get("unsupported"):
+            self.license.sync_trial(result["used"], result.get("sent", 0))
+            self._refresh_license_ui()
+            if result["left"] <= 0:
+                QMessageBox.information(self, APP_NAME, "You've used the 3 free exports on this computer. Buy a "
+                                                        "license to keep exporting; it works offline.")
+                self.open_license()
+                return
+        self._begin_export()
+
+    def _record_trial_use(self) -> None:
+        """Tell the server about a finished free export (kept and sent later when offline)."""
+        lic = self.license
+        url = shop_config.load().get("orders_url")
+        if not lic or not shop_config.is_set(url) or lic.trial_unsynced() <= 0:
+            return
+
+        def work():
+            try:
+                result = trial_server.call(url, fingerprint.hardware_ids(), use=True)
+                lic.sync_trial(result["used"], sent=1)
+            except Exception:  # noqa: BLE001 - offline or an older server: sent before the next free export
+                pass
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _begin_export(self) -> None:
         if getattr(self, "veyra_timer", None) and self.veyra_timer.isActive():
             self._stop_veyra_watch()
         self.busy = True
+        self._update_toolbar()
         a = self.analysis
         self.work_file.setText(os.path.basename(a.info.path))
         if a.thumb_path:
@@ -797,6 +811,7 @@ class MainWindow(QMainWindow):
     def _stop_work(self) -> None:
         self.busy = False
         self.elapsed_timer.stop()
+        self._update_toolbar()
 
     def _on_cancelled(self) -> None:
         self._stop_work()
@@ -813,8 +828,13 @@ class MainWindow(QMainWindow):
     def _on_finished(self, result: pipeline.Result) -> None:
         self._stop_work()
         if self.license:
+            was_trial = self.license.status().kind == "trial"
             self.license.record_export()
             self._refresh_license_ui()
+            if was_trial:
+                self._record_trial_use()
+        if self.settings.value("output/reveal", False, type=bool):
+            show_in_folder(result.output_path)
         for row in self.step_rows.values():
             row.set_state("done")
         self.progress.glide_to(1000)
@@ -930,7 +950,7 @@ class MainWindow(QMainWindow):
     def _maybe_whats_new(self) -> None:
         last = self.settings.value("app/last_version", "", type=str)
         self.settings.setValue("app/last_version", VERSION)
-        if whats_new.should_show(last, VERSION):
+        if whats_new.should_show(last, VERSION) and self.settings.value("app/show_whats_new", True, type=bool):
             self.show_whats_new(last)
 
     def show_whats_new(self, since: str = "1.0.0") -> None:
@@ -1046,17 +1066,24 @@ class MainWindow(QMainWindow):
         dialog.exec()
         self._refresh_license_ui()
 
+    def open_settings(self, page: str = "General") -> None:
+        self.settings_dialog = SettingsDialog(self, page)
+        self.settings_dialog.exec()
+        self.settings_dialog = None
+        self._refresh_license_ui()
+
     def _refresh_license_ui(self) -> None:
-        if not hasattr(self, "license_label"):
+        if not hasattr(self, "license_button"):
             return
         if not self.license:
-            self.license_label.setText("License error")
+            self.license_button.setText("License Error")
             return
         status = self.license.status()
-        self.license_label.setText(status.short_text)
-        active = status.kind == "active"
-        self.license_button.setText("License" if active else ("Renew License" if status.kind == "expired" else "Buy License"))
-        self.license_button.variant = "ghost" if active else "secondary"
+        self.license_button.setText(status.chip_text)
+        self.license_button.setToolTip(status.short_text + ". Click for details.")
+        soon = status.kind == "active" and status.plan == "monthly" and (status.days_left or 0) <= 3
+        self.license_button.variant = ("ghost" if status.kind == "active" and not soon else
+                                       "secondary" if status.kind in ("trial", "active") else "primary")
         self.license_button.updateGeometry()
         self.license_button.update()
         note = getattr(self, "trial_note", None)
@@ -1064,6 +1091,10 @@ class MainWindow(QMainWindow):
             try:
                 if status.kind == "trial":
                     note.setText(f"Free trial: {status.trial_left} of 3 exports left")
+                elif status.kind == "moved":
+                    note.setText("This license was moved to another computer.")
+                elif status.kind == "expired":
+                    note.setText("Your monthly license ended. Renew to export.")
                 elif not status.can_export:
                     note.setText("Free exports used. Buy a license to export.")
                 else:
@@ -1081,6 +1112,16 @@ class MainWindow(QMainWindow):
 
         def work():
             lic.refresh_revoked()
+            if lic.trial_unsynced() > 0 and shop_config.is_set(url):  # free exports made while offline
+                try:
+                    ids = fingerprint.hardware_ids()
+                    sent = 0
+                    for _ in range(min(lic.trial_unsynced(), 3)):
+                        result = trial_server.call(url, ids, use=True)
+                        sent += 1
+                    lic.sync_trial(result["used"], sent)
+                except Exception:  # noqa: BLE001
+                    pass
             if order and order.get("via") == "sheet" and shop_config.is_set(url):
                 try:
                     self.bridge.orderChecked.emit(shop_orders.status(url, order["order_id"], lic.machine_id))
@@ -1109,7 +1150,31 @@ class MainWindow(QMainWindow):
 
     # ----- updates -----
 
+    def _update_clicked(self) -> None:
+        if self.pending_update:
+            self.open_update_dialog()
+        else:
+            self.check_updates(manual=True)
+
+    def _set_update_button(self) -> None:
+        if self.pending_update:
+            v = self.pending_update.version
+            self.update_btn.setText(f"Update to {v}" if not self.pending_update.required else f"Required Update {v}")
+            self.update_btn.variant = "primary"
+        else:
+            self.update_btn.setText("Checking…" if self.checking_updates else "Check for Updates")
+            self.update_btn.variant = "ghost"
+        self.update_btn.setEnabled(not self.checking_updates)
+        self.update_btn.updateGeometry()
+        self.update_btn.update()
+
     def check_updates(self, manual: bool) -> None:
+        if self.checking_updates:
+            return
+        self.checking_updates = True
+        if manual:
+            self._set_update_button()
+
         def work():
             try:
                 info = updates.check()
@@ -1123,35 +1188,41 @@ class MainWindow(QMainWindow):
         threading.Thread(target=work, daemon=True).start()
 
     def _on_update_found(self, info: updates.UpdateInfo, manual: bool) -> None:
+        self.checking_updates = False
         self.settings.setValue("updates/last_check", time.time())
         self.pending_update = info
-        if self.about:
-            self.about.update_status.setText(f"Version {info.version} is available.")
-        self.update_note.setText(f"Version {info.version} is {'required' if info.required else 'available'}")
-        self.update_note.setVisible(True)
-        self.update_button.setVisible(True)
+        self._set_update_button()
+        if self.settings_dialog:
+            self.settings_dialog.on_update_result("found", f"Version {info.version} is available.")
         if not self.busy:
-            self._open_update_dialog()
+            self.open_update_dialog()
 
     def _on_update_none(self, manual: bool) -> None:
+        self.checking_updates = False
         self.settings.setValue("updates/last_check", time.time())
-        if manual and self.about:
-            self.about.update_status.setText(f"You're up to date ({VERSION}).")
+        self._set_update_button()
+        if not manual:
+            return
+        if self.settings_dialog:
+            self.settings_dialog.on_update_result("none", f"You're up to date. {VERSION} is the newest version.")
+        else:
+            QMessageBox.information(self, APP_NAME, f"You're up to date.\n\nCrispClip {VERSION} is the newest version.")
 
     def _on_update_error(self, message: str, manual: bool) -> None:
-        if manual and self.about:
-            self.about.update_status.setText(message)
+        self.checking_updates = False
+        self._set_update_button()
+        if not manual:
+            return
+        if self.settings_dialog:
+            self.settings_dialog.on_update_result("error", message)
+        else:
+            QMessageBox.warning(self, APP_NAME, message)
 
-    def _open_update_dialog(self) -> None:
+    def open_update_dialog(self) -> None:
         if self.pending_update:
             UpdateDialog(self.pending_update, self.settings, self).exec()
 
-    # ----- misc -----
-
-    def _show_about(self) -> None:
-        self.about = AboutDialog(self)
-        self.about.exec()
-        self.about = None
+    _open_update_dialog = open_update_dialog  # older name
 
     def closeEvent(self, event):
         if self.busy and self.cancel_event and not self.cancel_event.is_set():

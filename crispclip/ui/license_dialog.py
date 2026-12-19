@@ -5,16 +5,17 @@ from __future__ import annotations
 import os
 import threading
 import urllib.parse
+from datetime import date
 
 from PySide6.QtCore import QLocale, QObject, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QFont, QGuiApplication
 from PySide6.QtWidgets import (QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
-                               QPlainTextEdit, QVBoxLayout, QWidget)
+                               QMessageBox, QPlainTextEdit, QVBoxLayout, QWidget)
 
 from ..licensing import config, orders, pricing
-from ..licensing.manager import LicenseError, LicenseManager, Status
+from ..licensing.manager import LicenseError, LicenseManager, MoveNeeded, Status, monthly_expiry
 from . import theme
-from .widgets import Button, FadeStack, StatusIcon, label, separator
+from .widgets import Button, FadeStack, SmoothProgress, StatusIcon, label, separator
 
 MAX_SCREENSHOT_MB = 5
 
@@ -100,9 +101,125 @@ class CopyRow(QWidget):
         QTimer.singleShot(1400, lambda: self.button.setText("Copy"))
 
 
+class LicenseDetails(QWidget):
+    """Which license this computer has: plan, status, end date, days left, key ID (partly hidden), Machine ID."""
+
+    def __init__(self, manager: LicenseManager):
+        super().__init__()
+        self.m = manager
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(8)
+        head = QHBoxLayout()
+        head.setSpacing(10)
+        self.icon = StatusIcon("good", 20)
+        self.title = label("", "PageTitle")
+        head.addWidget(self.icon)
+        head.addWidget(self.title)
+        head.addStretch(1)
+        lay.addLayout(head)
+        self.rows = QVBoxLayout()
+        self.rows.setSpacing(0)
+        lay.addLayout(self.rows)
+        self.bar = SmoothProgress()
+        self.bar.setAccessibleName("Days left")
+        lay.addSpacing(2)
+        lay.addWidget(self.bar)
+        self.bar_text = label("", "Faint")
+        lay.addWidget(self.bar_text)
+        self.note = label("", "Muted", wrap=True)
+        lay.addWidget(self.note)
+        self.refresh()
+
+    def refresh(self) -> Status:
+        while self.rows.count():
+            w = self.rows.takeAt(0).widget()
+            if w:
+                w.hide()
+                w.deleteLater()
+        s = self.m.status()
+        today = date.today()
+        level, title = {
+            "active": ("good", f"{s.plan_name} license"),
+            "expired": ("problem", "Monthly license ended"),
+            "moved": ("warning", "License moved to another computer"),
+            "revoked": ("problem", "License cancelled"),
+            "clock": ("warning", "Check your computer's date and time"),
+        }.get(s.kind, ("info", "Free trial"))
+        self.icon.setPixmap(theme.status_pixmap(level, 20))
+        self.title.setText(title)
+        if s.kind == "active":
+            state = "Active" if s.plan == "lifetime" else f"Active · {s.days_text}"
+        elif s.kind == "expired":
+            state = f"Ended on {s.expires:%d %b %Y}"
+        elif s.kind == "moved":
+            state = "Now on another computer"
+        elif s.kind == "revoked":
+            state = "Cancelled"
+        elif s.kind == "clock":
+            state = "Can't be checked until the date is right"
+        else:
+            state = f"{s.trial_left} of 3 free exports left" if s.trial_left else "Free exports used"
+        rows = [("Plan", s.plan_name), ("Status", state)]
+        if s.plan:
+            rows.append(("Valid until", "Never expires" if s.plan == "lifetime" else f"{s.expires:%d %b %Y}"))
+        activated = self.m.activated_on() if s.key_id else None
+        if activated:
+            rows.append(("Activated", f"{activated:%d %b %Y}"))
+        if s.key_id:
+            rows.append(("Key ID", s.masked_key_id))
+        for k, v in rows:
+            self.rows.addWidget(CopyRow(k, v, copy=False, mono=k == "Key ID"))
+        self.rows.addWidget(CopyRow("Machine ID", self.m.machine_id, mono=True))
+
+        monthly_active = s.kind == "active" and s.plan == "monthly" and s.days_left is not None
+        self.bar.setVisible(monthly_active)
+        self.bar_text.setVisible(monthly_active)
+        if monthly_active:
+            days = max(s.days_left, 0)
+            self.bar.setValue(int(min(days, 30) / 30 * 1000))
+            self.bar_text.setText(f"{days} of 30 days left" if days <= 30 else
+                                  f"{days} days left, including an early renewal")
+        if monthly_active:
+            note = ("Renew any time: each renewal adds 30 days on top of the days you have left. Renewing today "
+                    f"makes it valid until {monthly_expiry(s.expires, today):%d %b %Y}.")
+        elif s.kind == "active":
+            note = "Paid once, never expires. Works offline on this computer."
+        elif s.kind == "expired":
+            note = "Renew to keep exporting. A renewal gives you 30 days from today."
+        elif s.kind == "moved":
+            note = "This license now works on your other computer. Buy a license for this one, or move it back."
+        elif s.kind == "revoked":
+            note = "Contact us if you think this is a mistake."
+        else:
+            note = "Free exports are counted per computer. Buy a license to keep exporting; it works offline."
+        self.note.setText(note)
+        return s
+
+
+def show_move_help(parent, manager: LicenseManager) -> None:
+    """How to move this computer's license to a new computer."""
+    box = QMessageBox(parent)
+    box.setWindowTitle("Move to Another Computer")
+    box.setText("Move your license to a new computer")
+    box.setInformativeText(
+        "1. Install CrispClip on the new computer.\n"
+        "2. There, open Settings > License > Enter Key, and paste this computer's license key "
+        "(it's also in your purchase email).\n"
+        "3. CrispClip sends a move request. We check it and email a key for the new computer.\n\n"
+        "Your plan and end date stay the same. This computer stops using the license the next time it's online.")
+    copy = box.addButton("Copy License Key", QMessageBox.ActionRole) if manager.key_text() else None
+    box.addButton(QMessageBox.Close)
+    box.exec()
+    if copy is not None and box.clickedButton() is copy:
+        QGuiApplication.clipboard().setText(manager.key_text() or "")
+
+
 class _Bridge(QObject):
     submitted = Signal(str)
     submitFailed = Signal(str)
+    moveSent = Signal(str)
+    moveFailed = Signal(str)
     checked = Signal(dict)
     checkFailed = Signal(str)
 
@@ -130,6 +247,10 @@ class LicenseDialog(QDialog):
         self.bridge.submitFailed.connect(self._on_submit_failed)
         self.bridge.checked.connect(self._on_checked)
         self.bridge.checkFailed.connect(lambda msg: self.sent_status.setText(msg))
+        self.bridge.moveSent.connect(self._on_move_sent)
+        self.bridge.moveFailed.connect(self._on_move_failed)
+        self.move_license = None
+        self.move_key = ""
         self.setWindowTitle("CrispClip License")
         self.setMinimumWidth(560)
         root = QVBoxLayout(self)
@@ -138,22 +259,43 @@ class LicenseDialog(QDialog):
         root.addWidget(self.stack)
         self.pages = {name: build() for name, build in (
             ("plans", self._plans_page), ("pay", self._pay_page), ("details", self._details_page),
-            ("sent", self._sent_page), ("activate", self._activate_page), ("active", self._active_page))}
+            ("sent", self._sent_page), ("activate", self._activate_page), ("active", self._active_page),
+            ("move", self._move_page))}
         for page in self.pages.values():
             self.stack.addWidget(page)
         status = self.m.status()
+        has_key = status.kind in ("active", "expired", "moved", "revoked", "clock")
         if start is None:
-            start = "active" if status.kind == "active" else ("sent" if self.m.pending_order() else "plans")
+            start = "sent" if self.m.pending_order() else ("active" if has_key else "plans")
         if start == "sent" and self.m.pending_order():
             self._show_pending(self.m.pending_order())
+        if status.kind == "expired":
+            self.plan = "monthly"
+        if start in ("renew", "upgrade"):
+            self.plan, start = ("monthly" if start == "renew" else "lifetime"), "plans"
         self._select(self.plan)
+        self._prepare(start)
         self.stack.setCurrentWidget(self.pages[start])
 
     # ----- helpers -----
-    def _go(self, name: str):
+    def _prepare(self, name: str):
         if name == "active":
             self._fill_active()
+        elif name == "plans":
+            self.trial_label.setText(self._trial_line())
+            self.plans_back.setVisible(self.m.status().kind in ("active", "expired", "moved", "revoked"))
+
+    def _go(self, name: str):
+        self._prepare(name)
         self.stack.fade_to(self.pages[name])
+
+    def renew(self):
+        self._select("monthly")
+        self._go("plans")
+
+    def upgrade(self):
+        self._select("lifetime")
+        self._go("plans")
 
     @staticmethod
     def _page(title: str, subtitle: str = "") -> tuple[QWidget, QVBoxLayout]:
@@ -183,6 +325,14 @@ class LicenseDialog(QDialog):
 
     def _trial_line(self) -> str:
         s = self.m.status()
+        if s.kind == "active" and s.plan == "monthly":
+            renewed = monthly_expiry(s.expires, date.today())
+            return (f"Your monthly license has {s.days_text} (until {s.expires:%d %b %Y}). Renewing adds 30 days: "
+                    f"valid until {renewed:%d %b %Y}. Or switch to Lifetime and never renew.")
+        if s.kind == "active":
+            return "You have a Lifetime license on this computer."
+        if s.kind == "moved":
+            return "This computer's license was moved to another computer. Buy a license to export here."
         if s.kind == "trial":
             return f"You have {s.trial_left} of 3 free exports left. Buy a license to keep exporting."
         if s.kind == "expired":
@@ -212,12 +362,14 @@ class LicenseDialog(QDialog):
         lay.addLayout(grid)
         lay.addWidget(label("Each license works on one computer. Prices are in Pakistani rupees.", "Faint"))
         lay.addStretch(1)
+        self.plans_back = Button("Back", "ghost")
+        self.plans_back.clicked.connect(lambda: self._go("active"))
         have = Button("I Have a Key", "ghost")
         have.clicked.connect(lambda: self._go("activate"))
         cont = Button("Continue", "primary")
         cont.clicked.connect(lambda: (self._fill_pay(), self._go("pay")))
         cont.setDefault(True)
-        lay.addLayout(self._buttons(have, None, cont))
+        lay.addLayout(self._buttons(self.plans_back, have, None, cont))
         return page
 
     def _select(self, key: str):
@@ -243,6 +395,7 @@ class LicenseDialog(QDialog):
                 while item.layout().count():
                     w = item.layout().takeAt(0).widget()
                     if w:
+                        w.hide()
                         w.deleteLater()
         pay = self.cfg["payment"]
         amount = self._price()
@@ -406,7 +559,7 @@ class LicenseDialog(QDialog):
     # ----- sent -----
     def _sent_page(self) -> QWidget:
         page, lay = self._page("Order received")
-        lay.itemAt(0).widget().setText("Order received")
+        self.sent_title = lay.itemAt(0).widget()
         self.sent_text = label("", "Muted", wrap=True)
         lay.addWidget(self.sent_text)
         self.sent_status = label("", wrap=True)
@@ -425,9 +578,14 @@ class LicenseDialog(QDialog):
     def _show_pending(self, order: dict):
         via_email = order.get("via") == "email"
         self.check_btn.setVisible(not via_email)
+        self.sent_title.setText("Move request sent" if order.get("move") else "Order received")
         if via_email:
             self.sent_text.setText("Your email app opened with the order details. Attach your payment screenshot "
                                    "and send it. When the key arrives, click Enter Key and paste it.")
+        elif order.get("move"):
+            self.sent_text.setText(f"Move request {order['order_id']}. We'll check it and email a key for this "
+                                   "computer, usually within a few hours. CrispClip also checks each time it opens "
+                                   "and activates the key automatically.")
         else:
             self.sent_text.setText(f"Order {order['order_id']}. We'll check your payment and email your key, "
                                    "usually within a few hours. CrispClip also checks for your key each time it "
@@ -479,6 +637,8 @@ class LicenseDialog(QDialog):
                                     " border-radius: 6px; padding: 6px; }")
         lay.addWidget(self.key_edit)
         lay.addWidget(CopyRow("Machine ID", self.m.machine_id, mono=True))
+        lay.addWidget(label("Moving from another computer? Paste that computer's key: CrispClip offers to move the "
+                            "license here.", "Faint", wrap=True))
         self.key_error = label("", wrap=True)
         self.key_error.setStyleSheet(f"color: {theme.LEVEL_COLORS['problem']};")
         lay.addWidget(self.key_error)
@@ -493,6 +653,16 @@ class LicenseDialog(QDialog):
     def _activate(self):
         try:
             status = self.m.activate(self.key_edit.toPlainText())
+        except MoveNeeded as exc:
+            if exc.license.is_expired(date.today()):
+                self.key_error.setText(f"This monthly license ended on {exc.license.expires:%d %b %Y}, so it can't "
+                                       "be moved. Buy or renew a license instead.")
+                return
+            self.key_error.setText("")
+            self.move_license, self.move_key = exc.license, exc.key_text
+            self._fill_move()
+            self._go("move")
+            return
         except LicenseError as exc:
             self.key_error.setText(str(exc))
             return
@@ -506,31 +676,112 @@ class LicenseDialog(QDialog):
         lay = QVBoxLayout(page)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(10)
-        top = QHBoxLayout()
-        top.setSpacing(10)
-        top.addWidget(StatusIcon("good", 20))
-        top.addWidget(label("CrispClip is activated", "PageTitle"))
-        top.addStretch(1)
-        lay.addLayout(top)
-        self.active_box = QVBoxLayout()
-        lay.addLayout(self.active_box)
+        self.details = LicenseDetails(self.m)
+        lay.addWidget(self.details)
         lay.addStretch(1)
+        enter = Button("Enter Key", "ghost")
+        enter.clicked.connect(lambda: self._go("activate"))
+        self.move_btn = Button("Move to Another Computer…", "ghost")
+        self.move_btn.clicked.connect(lambda: show_move_help(self, self.m))
+        self.upgrade_btn = Button("Upgrade to Lifetime", "secondary")
+        self.upgrade_btn.clicked.connect(self.upgrade)
         self.renew_btn = Button("Renew", "secondary")
-        self.renew_btn.clicked.connect(lambda: (self._select("monthly"), self._go("plans")))
-        close = Button("Close", "primary")
-        close.clicked.connect(self.accept)
-        lay.addLayout(self._buttons(None, self.renew_btn, close))
+        self.renew_btn.clicked.connect(self.renew)
+        self.buy_btn = Button("Buy License", "primary")
+        self.buy_btn.clicked.connect(lambda: self._go("plans"))
+        self.close_btn = Button("Close", "primary")
+        self.close_btn.clicked.connect(self.accept)
+        lay.addLayout(self._buttons(enter, self.move_btn, None, self.upgrade_btn, self.renew_btn, self.buy_btn,
+                                    self.close_btn))
         return page
 
     def _fill_active(self):
-        while self.active_box.count():
-            w = self.active_box.takeAt(0).widget()
+        s: Status = self.details.refresh()
+        monthly = s.plan == "monthly" and s.kind in ("active", "expired")
+        self.renew_btn.setVisible(monthly)
+        self.renew_btn.variant = "primary" if s.kind == "expired" else "secondary"
+        self.upgrade_btn.setVisible(monthly)
+        self.move_btn.setVisible(s.kind == "active")
+        self.buy_btn.setVisible(s.kind in ("moved", "revoked"))
+        self.close_btn.setVisible(s.kind not in ("moved", "revoked", "expired"))
+
+    # ----- move a license here -----
+    def _move_page(self) -> QWidget:
+        page, lay = self._page("Move your license to this computer")
+        self.move_text = label("", "Muted", wrap=True)
+        lay.addWidget(self.move_text)
+        self.move_rows = QVBoxLayout()
+        lay.addLayout(self.move_rows)
+        form = QGridLayout()
+        form.setHorizontalSpacing(12)
+        form.setVerticalSpacing(8)
+        self.move_name = field("Your name")
+        self.move_email = field("The email you used to buy")
+        for r, (k, w) in enumerate([("Name", self.move_name), ("Email", self.move_email)]):
+            form.addWidget(label(k, "Key"), r, 0)
+            form.addWidget(w, r, 1)
+        lay.addLayout(form)
+        lay.addWidget(CopyRow("New Machine ID", self.m.machine_id, mono=True))
+        self.move_error = label("", wrap=True)
+        self.move_error.setStyleSheet(f"color: {theme.LEVEL_COLORS['problem']};")
+        lay.addWidget(self.move_error)
+        lay.addStretch(1)
+        back = Button("Back", "ghost")
+        back.clicked.connect(lambda: self._go("activate"))
+        self.move_send = Button("Send Move Request", "primary")
+        self.move_send.clicked.connect(self._send_move)
+        lay.addLayout(self._buttons(back, None, self.move_send))
+        return page
+
+    def _fill_move(self):
+        lic = self.move_license
+        while self.move_rows.count():
+            w = self.move_rows.takeAt(0).widget()
             if w:
+                w.hide()
                 w.deleteLater()
-        s: Status = self.m.status()
-        plan = "Lifetime" if s.plan == "lifetime" else "Monthly"
-        until = "Never expires" if s.plan == "lifetime" else (f"{s.expires:%d %b %Y}" if s.expires else "")
-        for k, v in (("Plan", plan), ("Valid until", until), ("Key ID", s.key_id or ""),
-                     ("Machine ID", self.m.machine_id)):
-            self.active_box.addWidget(CopyRow(k, v, copy=False, mono=k in ("Key ID", "Machine ID")))
-        self.renew_btn.setVisible(s.plan == "monthly")
+        plan = "Lifetime" if lic.plan == "lifetime" else "Monthly"
+        self.move_text.setText(f"This {plan} license belongs to another computer. We'll check it and email a key "
+                               "for this computer. Your plan and end date stay the same, and the other computer "
+                               "stops using it the next time it's online.")
+        masked = Status("active", plan=lic.plan, key_id=lic.key_id).masked_key_id
+        for k, v in (("Plan", plan), ("Valid until", "Never expires" if not lic.expires else f"{lic.expires:%d %b %Y}"),
+                     ("Key ID", masked)):
+            self.move_rows.addWidget(CopyRow(k, v, copy=False, mono=k == "Key ID"))
+
+    def _send_move(self):
+        name, email = self.move_name.text().strip(), self.move_email.text().strip()
+        if len(name) < 2:
+            self.move_error.setText("Enter your name.")
+            return
+        if "@" not in email or "." not in email.split("@")[-1]:
+            self.move_error.setText("Enter the email you used to buy. Your new key is sent there.")
+            return
+        if not config.is_set(self.cfg.get("orders_url")):
+            self.move_error.setText(f"Email {self.cfg.get('support_email', 'us')} with your key and new Machine ID.")
+            return
+        self.move_error.setText("")
+        self.move_send.setEnabled(False)
+        self.move_send.setText("Sending…")
+        lic, url = self.move_license, self.cfg["orders_url"]
+        args = dict(name=name, email=email, old_key=self.move_key, old_key_id=lic.key_id, plan=lic.plan,
+                    expires=lic.expires.isoformat() if lic.expires else None, machine_id=self.m.machine_id)
+
+        def work():
+            try:
+                self.bridge.moveSent.emit(orders.transfer(url, **args))
+            except Exception as exc:  # noqa: BLE001 - shown to the user
+                self.bridge.moveFailed.emit(str(exc))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_move_failed(self, message: str):
+        self.move_send.setEnabled(True)
+        self.move_send.setText("Send Move Request")
+        self.move_error.setText(message)
+
+    def _on_move_sent(self, order_id: str):
+        order = {"order_id": order_id, "plan": self.move_license.plan, "via": "sheet", "move": True}
+        self.m.set_pending_order(order)
+        self._show_pending(order)
+        self._go("sent")

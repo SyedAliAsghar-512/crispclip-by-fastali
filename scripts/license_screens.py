@@ -64,6 +64,7 @@ def main():
     app.setStyleSheet(theme.STYLESHEET + theme.extra_stylesheet())
 
     private = signing.load_or_create()
+    demo["public_key"] = signing.public_key_b64(private)  # demo keys come from this throwaway signing key
     m = LicenseManager(public_key_b64=signing.public_key_b64(private))
     for _ in range(3):
         m.record_export()
@@ -95,8 +96,45 @@ def main():
     snap(d, "license_5_activate.png")
     d._activate()
     d.stack.setCurrentWidget(d.pages["active"])
-    snap(d, "license_6_active.png")
+    snap(d, "license_6_active_lifetime.png")
     d.close()
+
+    # a monthly license with 12 days left, renewing, and moving a key from another computer
+    from datetime import date, timedelta
+    TMP2 = os.path.join(TMP, "state2")
+    from crispclip.licensing.store import Store
+    m2 = LicenseManager(public_key_b64=signing.public_key_b64(private),
+                        store=Store(m.machine_id, paths=[os.path.join(TMP2, "license.dat")], use_registry=False))
+    monthly, _ = signing.issue(private, m.machine_id, "monthly", date.today() + timedelta(days=12), name="Ali Khan")
+    m2.activate(monthly)
+    d = LicenseDialog(m2)
+    d.resize(620, 560)
+    d.show()
+    snap(d, "license_7_active_monthly.png")
+    d.renew()
+    d.stack.setCurrentWidget(d.pages["plans"])
+    snap(d, "license_8_renew.png")
+    d.close()
+
+    m3 = LicenseManager(public_key_b64=signing.public_key_b64(private),
+                        store=Store(m.machine_id, paths=[os.path.join(TMP, "state3", "license.dat")], use_registry=False))
+    other_key, _ = signing.issue(private, "1111-2222-3333-4444", "lifetime", None, name="Ali Khan",
+                                 email="ali@example.com")
+    d = LicenseDialog(m3, start="activate")
+    d.resize(620, 560)
+    d.show()
+    d.key_edit.setPlainText(other_key)
+    d._activate()
+    d.stack.setCurrentWidget(d.pages["move"])
+    d.move_name.setText("Ali Khan")
+    d.move_email.setText("ali@example.com")
+    snap(d, "license_9_move_here.png")
+    d._show_pending({"order_id": "CC-M0V3XY", "plan": "lifetime", "via": "sheet", "move": True})
+    d.stack.setCurrentWidget(d.pages["sent"])
+    snap(d, "license_10_move_sent.png")
+    d.close()
+    orders.transfer(base, name="Ali Khan", email="ali@example.com", old_key=other_key,
+                    old_key_id=d.move_license.key_id, plan="lifetime", expires=None, machine_id=m.machine_id)
 
     signing.save_settings({"orders_url": base, "admin_token": token, "site_repo": ""})
     km = KeyMakerWindow()
@@ -113,6 +151,13 @@ def main():
     snap(km, "keymaker_3_issued.png")
     km._tab("Settings", animate=False)
     snap(km, "keymaker_4_settings.png")
+    km._tab("Orders", animate=False)
+    km.refresh_orders()
+    settle(app, 1.5)
+    for r, o in enumerate(km.orders):
+        if o.get("type") == "transfer":
+            km.table.selectRow(r)
+    snap(km, "keymaker_5_move_request.png")
     harness.terminate()
     print("saved to", out)
 

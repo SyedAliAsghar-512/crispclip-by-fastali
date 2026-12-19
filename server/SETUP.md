@@ -51,3 +51,14 @@ Orders that came by email or WhatsApp: use **Make Key**, paste the buyer's Machi
 
 To cancel a key (refund or abuse): **Issued Keys → Cancel Key**, then publish the website so
 `docs/revoked.json` goes live. Apps check it once a day when online.
+
+## Updating the script
+
+When CrispClip needs a newer order-sheet script (for example 1.1.4 adds free-export counting and license moves):
+
+1. Open the sheet > **Extensions > Apps Script**.
+2. Select all the code in `Code.gs`, paste the new `server/Code.gs`, and click **Save**.
+3. **Deploy > Manage deployments** > the pencil (Edit) on your web app > **Version: New version** > **Deploy**.
+
+The web app URL stays the same, so the app and Key Maker keep working. A "Trials" tab appears by itself the
+first time a free export is counted.

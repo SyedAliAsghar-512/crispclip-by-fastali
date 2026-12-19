@@ -1,6 +1,13 @@
-**CrispClip By FastAli 1.1.3** · Software developed by Syed Ali Asghar
+**CrispClip By FastAli 1.1.4** · Software developed by Syed Ali Asghar
 
-## What's new in 1.1.3
+## What's new in 1.1.4
+- **Settings:** choose where exports are saved, check for updates, see your license, and more.
+- **Your license at a glance:** plan, days left, end date, activation date and key ID. Renew any time: each renewal adds 30 days on top of the days you have left. Monthly users can upgrade to Lifetime.
+- **Move your license to a new computer** from Settings > License. Your plan and end date stay the same.
+- **Top bar:** Check for Updates, your license, Settings and Choose Different Video are always one click away.
+- Free exports are now counted per computer online, so they need an internet connection. Licensed exports still work offline.
+
+## In 1.1.3
 - **Fixed on Mac:** sending an order and checking for updates no longer fail with "couldn't reach the server".
 - **Updates from the website:** faster, more reliable update checks.
 - **Always up to date:** CrispClip checks for updates every time it opens, and some updates can be marked as required.

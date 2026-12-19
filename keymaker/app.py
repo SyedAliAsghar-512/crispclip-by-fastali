@@ -138,14 +138,15 @@ class KeyMakerWindow(QMainWindow):
     def _run(self, fn, ok_message: str):
         def work():
             try:
-                fn()
-                self.bridge.done.emit(ok_message)
+                result = fn()
+                self.bridge.done.emit(ok_message or (result if isinstance(result, str) else "Done"))
             except Exception as exc:  # noqa: BLE001
                 self.bridge.failed.emit(str(exc))
         threading.Thread(target=work, daemon=True).start()
 
     def _on_done(self, message: str):
         self.status.setText(message)
+        self._fill_issued()
         self.refresh_orders()
 
     def _on_failed(self, message: str):
@@ -167,7 +168,7 @@ class KeyMakerWindow(QMainWindow):
         head.addWidget(refresh)
         left.addLayout(head)
         self.table = QTableWidget(0, 6)
-        self.table.setHorizontalHeaderLabels(["Order", "Received", "Plan", "Amount", "Name", "Payment ref"])
+        self.table.setHorizontalHeaderLabels(["Order", "Received", "Type", "Plan", "Amount", "Name"])
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -223,9 +224,10 @@ class KeyMakerWindow(QMainWindow):
         self.table.setRowCount(len(items))
         for r, o in enumerate(items):
             plan = "Lifetime" if o.get("plan") == "lifetime" else "Monthly"
-            for c, val in enumerate([o["order_id"], local_time(o.get("received", "")), plan,
-                                     f"Rs {int(o.get('amount') or 0):,}", o.get("name", ""),
-                                     o.get("transaction_id", "")]):
+            kind = "Move" if o.get("type") == "transfer" else "Purchase"
+            amount = "–" if kind == "Move" else f"Rs {int(o.get('amount') or 0):,}"
+            for c, val in enumerate([o["order_id"], local_time(o.get("received", "")), kind, plan, amount,
+                                     o.get("name", "")]):
                 self.table.setItem(r, c, QTableWidgetItem(str(val)))
         self.empty_note.setVisible(not items)
         self.status.setText(f"{len(items)} order(s) waiting")
@@ -241,6 +243,7 @@ class KeyMakerWindow(QMainWindow):
         while self.detail_body.count():
             w = self.detail_body.takeAt(0).widget()
             if w:
+                w.hide()
                 w.deleteLater()
         o = self._selected()
         for w in (self.approve_btn, self.reject_btn, self.shot_btn, self.reject_note):
@@ -249,6 +252,10 @@ class KeyMakerWindow(QMainWindow):
             self.detail_body.addWidget(label("Select an order.", "Muted"))
             return
         plan = "Lifetime" if o.get("plan") == "lifetime" else "Monthly"
+        if o.get("type") == "transfer":
+            self._show_move(o, plan)
+            return
+        self.approve_btn.setText("Approve and Send Key")
         exp = actions.expiry_for(o)
         self.detail_body.addWidget(PropertyList([
             ("Order", o["order_id"]), ("Plan", f"{plan} · Rs {int(o.get('amount') or 0):,}"),
@@ -258,6 +265,30 @@ class KeyMakerWindow(QMainWindow):
         ], key_width=110))
         self.shot_btn.setEnabled(bool(o.get("screenshot")))
 
+    def _show_move(self, o: dict, plan: str):
+        check = actions.check_move(o)
+        lic = check.license
+        old_machine = (check.old or {}).get("machine_id", "unknown")
+        until = "Never expires" if lic and not lic.expires else (f"{lic.expires:%d %b %Y}" if lic else "–")
+        self.detail_body.addWidget(label("Move a license to a new computer", "Strong"))
+        self.detail_body.addWidget(PropertyList([
+            ("Order", o["order_id"]), ("Plan", plan), ("Old key", lic.key_id if lic else "invalid"),
+            ("Name", o.get("name", "")), ("Email", o.get("email", "")),
+            ("Old computer", old_machine), ("New computer", o.get("machine_id", "")),
+            ("Valid until", until), ("Moved before", f"{check.moves} time(s)"),
+        ], key_width=110))
+        for text, level in [(p, "problem") for p in check.problems] + [(w, "warning") for w in check.warnings]:
+            note = label(("✕ " if level == "problem" else "! ") + text, wrap=True)
+            note.setStyleSheet(f"color: {theme.LEVEL_COLORS[level]};")
+            self.detail_body.addWidget(note)
+        if check.ok and not check.warnings:
+            ok = label("✓ Genuine key, sold to this email, not moved before.", wrap=True)
+            ok.setStyleSheet(f"color: {theme.LEVEL_COLORS['good']};")
+            self.detail_body.addWidget(ok)
+        self.shot_btn.setEnabled(False)
+        self.approve_btn.setText("Approve Move and Send Key")
+        self.approve_btn.setEnabled(check.ok)
+
     def _open_shot(self):
         o = self._selected()
         if o and o.get("screenshot"):
@@ -266,6 +297,17 @@ class KeyMakerWindow(QMainWindow):
     def _approve(self):
         o = self._selected()
         if not o:
+            return
+        if o.get("type") == "transfer":
+            if QMessageBox.question(self, APP_NAME, f"Move this license to Machine ID {o.get('machine_id')}? "
+                                    f"A new key is emailed to {o.get('email')}, and the old computer stops using "
+                                    "the license once it's online.") != QMessageBox.Yes:
+                return
+            url, token = self.settings["orders_url"], self.settings["admin_token"]
+            repo = self.settings.get("site_repo", "")
+            self.status.setText("Moving the license…")
+            self._run(lambda: f"License moved for {o['order_id']}. "
+                      + actions.approve_move(o, self.private, url, token, repo)[3], "")
             return
         if QMessageBox.question(self, APP_NAME, f"Did you receive Rs {int(o.get('amount') or 0):,} for order "
                                 f"{o['order_id']}? The key will be emailed to {o.get('email')}.") != QMessageBox.Yes:
@@ -376,8 +418,8 @@ class KeyMakerWindow(QMainWindow):
         self.issued.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.issued.setStyleSheet(TABLE_CSS)
         lay.addWidget(self.issued, 1)
-        lay.addWidget(label("Cancelling adds the key to docs/revoked.json in your website folder. Publish the website "
-                            "to make it live; apps check once a day when online.", "Faint", wrap=True))
+        lay.addWidget(label("Cancelled and moved keys are published to your website automatically; apps check "
+                            "once a day when online.", "Faint", wrap=True))
         return page
 
     def _fill_issued(self):
@@ -398,13 +440,10 @@ class KeyMakerWindow(QMainWindow):
                                 "website is published.") != QMessageBox.Yes:
             return
         signing.mark_cancelled(key_id)
-        repo = self.settings.get("site_repo", "")
-        if repo and os.path.isdir(os.path.join(repo, "docs")):
-            path = signing.add_to_revoked_file(repo, key_id)
-            self.status.setText(f"{key_id} cancelled. Publish the website to apply it ({os.path.basename(path)}).")
-        else:
-            self.status.setText(f"{key_id} marked cancelled. Set the website folder in Settings to publish it.")
         self._fill_issued()
+        repo = self.settings.get("site_repo", "")
+        self.status.setText(f"Cancelling {key_id}…")
+        self._run(lambda: f"{key_id} cancelled. " + signing.publish_revoked(revoked_add=key_id, site_repo=repo), "")
 
     # ----- settings -----
     def _settings_page(self) -> QWidget:

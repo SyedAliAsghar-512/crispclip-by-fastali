@@ -5,18 +5,26 @@ Usage: python scripts/ui_screens.py OUT_DIR VIDEO [FINISHED_EXPORT]
 
 import os
 import sys
+import tempfile
 import time
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+_TMP = tempfile.mkdtemp(prefix="cc_ui_screens_")
+os.environ["CRISPCLIP_STATE_DIRS"] = os.path.join(_TMP, "state")  # never the real license state
 
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtCore import QSettings, QTimer  # noqa: E402
+from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
+
+QSettings.setDefaultFormat(QSettings.IniFormat)  # never the real app settings
+QSettings.setPath(QSettings.IniFormat, QSettings.UserScope, os.path.join(_TMP, "settings"))
 
 from crispclip.core import pipeline, updates  # noqa: E402
 from crispclip.core.media import probe  # noqa: E402
 from crispclip.core.verify import Check  # noqa: E402
 from crispclip.ui import theme  # noqa: E402
-from crispclip.ui.main_window import AboutDialog, MainWindow, UpdateDialog  # noqa: E402
+from crispclip.ui.main_window import MainWindow, UpdateDialog  # noqa: E402
+from crispclip.ui.settings_dialog import SettingsDialog  # noqa: E402
 from crispclip.ui.widgets import rounded_pixmap  # noqa: E402
 
 
@@ -86,52 +94,62 @@ def main():
         win.stack.setCurrentWidget(win.done_page)
         snap("5_complete.png")
 
-    about = AboutDialog(win)
-    about.show()
-    snap("6_about.png", about)
-    about.update_status.setText("Checking…")
-    snap("6b_about_checking.png", about)
-    from crispclip import VERSION
-    about.update_status.setText(f"You're up to date ({VERSION}).")
-    snap("6c_about_up_to_date.png", about)
-    about.update_status.setText("Version 1.2.0 is available.")
-    snap("6d_about_new_version.png", about)
-    about.close()
+    def grab_box(name):
+        def go():
+            for w in app.topLevelWidgets():
+                if isinstance(w, QMessageBox) and w.isVisible():
+                    settle(app, 0.3)
+                    w.grab().save(os.path.join(out_dir, name))
+                    w.done(0)
+        QTimer.singleShot(600, go)
 
+    from crispclip import VERSION
     win.stack.setCurrentWidget(win.empty_page)
-    win.update_note.setText("Version 1.2.0 is available")
-    win.update_note.setVisible(True)
-    win.update_button.setVisible(True)
-    snap("7a_update_banner.png")
-    win.update_note.setVisible(False)
-    win.update_button.setVisible(False)
+    settings = SettingsDialog(win, "General")
+    settings.resize(760, 520)
+    settings.show()
+    snap("6a_settings_general.png", settings)
+    settings.show_page("Updates", animate=False)
+    win.settings.setValue("updates/last_check", time.time() - 3600)
+    settings._refresh_updates()
+    settings.on_update_result("none", f"You're up to date. {VERSION} is the newest version.")
+    snap("6b_settings_updates.png", settings)
+    settings.show_page("License", animate=False)
+    snap("6c_settings_license.png", settings)
+    settings.show_page("About", animate=False)
+    snap("6d_settings_about.png", settings)
+    settings.close()
+
+    grab_box("7a_check_updates_up_to_date.png")
+    win._on_update_none(True)
 
     notes = ("## What's new\n- Faster analysis of long clips\n- Smoother progress bar\n- Small fixes")
     fake = updates.UpdateInfo(version="1.2.0", notes=notes, page_url=updates.RELEASES_PAGE,
                               asset_name="CrispClip-macOS-Intel.dmg", asset_url="https://example.invalid/x.dmg",
                               asset_size=108_000_000, asset_sha256=None)
+    win.pending_update = fake
+    win._set_update_button()
+    snap("7b_top_bar_update_available.png")
+    settings = SettingsDialog(win, "Updates")
+    settings.resize(760, 520)
+    settings.show()
+    snap("7c_settings_update_available.png", settings)
+    settings.close()
     dialog = UpdateDialog(fake, win.settings, win)
     dialog.show()
-    snap("7b_update_dialog.png", dialog)
+    snap("7d_update_dialog.png", dialog)
     dialog.install.setEnabled(False)
     dialog.later.setText("Cancel")
     dialog.bar.setVisible(True)
     dialog.bar.setValue(420)
     dialog.status.setVisible(True)
     dialog.status.setText("Downloading CrispClip-macOS-Intel.dmg (108.0 MB)…")
-    snap("7c_update_downloading.png", dialog)
+    snap("7e_update_downloading.png", dialog)
     dialog.close()
+    win.pending_update = None
+    win._set_update_button()
 
-    from PySide6.QtCore import QTimer
-    from PySide6.QtWidgets import QMessageBox
-
-    def grab_box():
-        for w in app.topLevelWidgets():
-            if isinstance(w, QMessageBox) and w.isVisible():
-                settle(app, 0.3)
-                w.grab().save(os.path.join(out_dir, "8_whats_new.png"))
-                w.done(0)
-    QTimer.singleShot(600, grab_box)
+    grab_box("8_whats_new.png")
     win.show_whats_new("1.1.0")
     print("saved to", out_dir)
 

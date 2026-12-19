@@ -74,6 +74,17 @@ QCheckBox::indicator {{ width: 15px; height: 15px; border-radius: 4px; border: 1
 QCheckBox::indicator:hover {{ border-color: {MUTED}; }}
 QCheckBox::indicator:checked {{ background: {ACCENT}; border-color: {ACCENT}; }}
 QCheckBox:focus {{ color: {TEXT}; }}
+QRadioButton {{ spacing: 8px; color: {TEXT_2}; background: transparent; }}
+QRadioButton::indicator {{ width: 14px; height: 14px; border-radius: 8px; border: 1px solid {BORDER_2}; background: {FIELD}; }}
+QRadioButton::indicator:hover {{ border-color: {MUTED}; }}
+QRadioButton::indicator:checked {{ border: 1px solid {ACCENT}; background: qradialgradient(cx:0.5, cy:0.5, radius:0.5, fx:0.5, fy:0.5, stop:0 #FFFFFF, stop:0.32 #FFFFFF, stop:0.42 {ACCENT}, stop:1 {ACCENT}); }}
+QRadioButton:focus {{ color: {TEXT}; }}
+QListWidget#SettingsNav {{ background: transparent; border: none; outline: 0; }}
+QListWidget#SettingsNav::item {{ padding: 8px 12px; margin: 1px 0; border-radius: 6px; color: {TEXT_2}; }}
+QListWidget#SettingsNav::item:selected {{ background: {PANEL_3}; color: {TEXT}; }}
+QListWidget#SettingsNav::item:hover:!selected {{ background: {PANEL_2}; }}
+QLabel#Section {{ font-size: 11px; font-weight: 600; color: {FAINT}; letter-spacing: 0.6px; }}
+QLabel#Big {{ font-size: 16px; font-weight: 600; }}
 QProgressBar {{ background: {PANEL_3}; border: none; border-radius: 3px; min-height: 6px; max-height: 6px; }}
 QProgressBar::chunk {{ background: {ACCENT}; border-radius: 3px; }}
 QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
