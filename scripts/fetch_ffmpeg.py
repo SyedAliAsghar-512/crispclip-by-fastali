@@ -1,0 +1,119 @@
+"""Download static FFmpeg + FFprobe (GPL builds with libx264) into ./bin for packaging.
+
+Usage: python scripts/fetch_ffmpeg.py windows-x64 | macos-arm64 | macos-x64
+
+Sources (both linked from ffmpeg.org/download.html):
+  Windows: BtbN/FFmpeg-Builds GitHub releases (latest release-branch win64 GPL build)
+  macOS:   Martin Riedl's static builds (ffmpeg.martin-riedl.de)
+"""
+
+import hashlib
+import io
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+import urllib.request
+import zipfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BIN = os.path.join(ROOT, "bin")
+UA = {"User-Agent": "crispclip-build"}
+
+
+def get(url: str, headers: dict | None = None) -> tuple[bytes, str]:
+    req = urllib.request.Request(url, headers={**UA, **(headers or {})})
+    with urllib.request.urlopen(req, timeout=300) as resp:
+        return resp.read(), resp.geturl()
+
+
+def resolve(url: str) -> str:
+    req = urllib.request.Request(url, headers=UA, method="HEAD")
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        return resp.geturl()
+
+
+def extract(data: bytes, wanted: list[str]) -> None:
+    os.makedirs(BIN, exist_ok=True)
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        for member in zf.namelist():
+            base = os.path.basename(member)
+            if base in wanted:
+                target = os.path.join(BIN, base)
+                with zf.open(member) as src, open(target, "wb") as dst:
+                    dst.write(src.read())
+                os.chmod(target, os.stat(target).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+                print(f"  extracted {base}")
+
+
+def windows() -> None:
+    headers = {"Accept": "application/vnd.github+json"}
+    if os.environ.get("GITHUB_TOKEN"):
+        headers["Authorization"] = f"Bearer {os.environ['GITHUB_TOKEN']}"
+    data, _ = get("https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/tags/latest", headers)
+    assets = json.loads(data)["assets"]
+    pattern = re.compile(r"^ffmpeg-n(\d+(?:\.\d+)*)-latest-win64-gpl-\1\.zip$")
+    candidates = []
+    for asset in assets:
+        m = pattern.match(asset["name"])
+        if m:
+            candidates.append((tuple(int(x) for x in m.group(1).split(".")), asset))
+    if not candidates:
+        raise SystemExit("No release-branch win64 GPL build found at BtbN/FFmpeg-Builds")
+    version, asset = max(candidates, key=lambda c: c[0])
+    print(f"Windows FFmpeg {'.'.join(map(str, version))}: {asset['name']}")
+    blob, _ = get(asset["browser_download_url"])
+    print(f"  sha256 {hashlib.sha256(blob).hexdigest()}")
+    extract(blob, ["ffmpeg.exe", "ffprobe.exe"])
+
+
+def macos(arch: str) -> None:
+    base = "https://ffmpeg.martin-riedl.de/redirect/latest/macos"
+    for channel in ("release", "snapshot"):
+        try:
+            probe_url = resolve(f"{base}/{arch}/{channel}/ffprobe.zip")
+            folder = probe_url.rsplit("/", 1)[0]
+            ffmpeg_blob, _ = get(folder + "/ffmpeg.zip")
+            probe_blob, _ = get(probe_url)
+            break
+        except Exception as exc:  # noqa: BLE001 - try the next channel
+            print(f"  {channel} channel unavailable: {exc}")
+    else:
+        raise SystemExit("Could not download FFmpeg for macOS " + arch)
+    print(f"macOS FFmpeg ({arch}) from {folder}")
+    for name, blob in (("ffmpeg.zip", ffmpeg_blob), ("ffprobe.zip", probe_blob)):
+        print(f"  {name} sha256 {hashlib.sha256(blob).hexdigest()}")
+        extract(blob, ["ffmpeg", "ffprobe"])
+
+
+def check() -> None:
+    exe = ".exe" if os.name == "nt" else ""
+    ffmpeg = os.path.join(BIN, "ffmpeg" + exe)
+    ffprobe = os.path.join(BIN, "ffprobe" + exe)
+    version = subprocess.run([ffmpeg, "-hide_banner", "-version"], capture_output=True, text=True).stdout.splitlines()[0]
+    encoders = subprocess.run([ffmpeg, "-hide_banner", "-encoders"], capture_output=True, text=True).stdout
+    filters = subprocess.run([ffmpeg, "-hide_banner", "-filters"], capture_output=True, text=True).stdout
+    subprocess.run([ffprobe, "-hide_banner", "-version"], capture_output=True, check=True)
+    print(version)
+    if "libx264" not in encoders:
+        raise SystemExit("This FFmpeg build has no libx264 encoder")
+    print("  libx264: yes  |  zscale (HDR to SDR): " + ("yes" if " zscale " in filters else "no"))
+
+
+def main():
+    target = sys.argv[1] if len(sys.argv) > 1 else ""
+    if target == "windows-x64":
+        windows()
+    elif target == "macos-arm64":
+        macos("arm64")
+    elif target == "macos-x64":
+        macos("amd64")
+    else:
+        raise SystemExit(__doc__)
+    check()
+
+
+if __name__ == "__main__":
+    main()

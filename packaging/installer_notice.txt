@@ -1,0 +1,22 @@
+CrispClip By FastAli
+Software developed by Syed Ali Asghar
+(c) 2026 Syed Ali Asghar. All rights reserved.
+
+What it does
+CrispClip prepares gameplay videos for full-quality TikTok uploads. It checks your video,
+fixes uneven frame timing, encodes a 1080p H.264 file, and applies an open-source
+"HD upload patch" so TikTok keeps the file instead of compressing it.
+
+Please read before installing
+- CrispClip is not affiliated with, endorsed by, or connected to TikTok.
+- The HD upload patch changes the video file so TikTok skips its own compression.
+  This may break TikTok's Terms of Service. Test on a second account first.
+  You use it at your own risk.
+- TikTok can change how uploads work at any time, and the patch may stop working.
+- Patched files carry a note in their details from the open-source patcher.
+
+Included third-party software
+- FFmpeg (GPL), from https://ffmpeg.org. Source code: https://ffmpeg.org/download.html
+- tiktok-lossless-upload (MIT License)
+- Qt for Python / PySide6 (LGPL v3)
+See THIRD_PARTY_NOTICES.md in the program folder (licenses\) for full notices.
