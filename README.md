@@ -48,6 +48,14 @@ Files are saved as `output.mp4`, then `output1.mp4`, `output2.mp4` and so on, so
 | No sound, mono, low audio quality | Note | Silent track added (the patch needs one) or converted to stereo. |
 | Landscape | Note | Black bars in the feed; 9:16 fills the screen. |
 
+## DLSS check and Veyra (Windows)
+
+CrispClip shows each computer's graphics card and its NVIDIA DLSS level (DLSS 5 needs an RTX 50 card).
+On Windows, **DLSS 5 Look in Veyra…** opens the clip in [Veyra](https://github.com/Likely7/Veyra-NRVideo/releases),
+a free, open-source third-party app (NVIDIA RTX cards only). CrispClip doesn't bundle Veyra or any NVIDIA files; it
+launches Veyra if you've installed it, then watches for the export and loads it automatically. Download Veyra only from
+its GitHub Releases page.
+
 ## Built for everyone
 
 - **Windows 10/11 (64-bit), Macs with Apple chips and Intel Macs.** FFmpeg is built in, so there's nothing else to install.

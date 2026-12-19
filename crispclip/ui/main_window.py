@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (QCheckBox, QDialog, QFileDialog, QFrame, QHBoxLay
 
 from .. import APP_NAME, APP_SHORT, CREDIT_LINE, DEVELOPER, VERSION
 from ..core import checks as checks_mod
-from ..core import gpu, pipeline, updates
+from ..core import gpu, pipeline, updates, veyra
 from ..core.encoder import Cancelled
 from ..core.presets import MAX_QUALITY
 from ..core.tools import ToolMissing, find_tool, tool_summary
@@ -383,6 +383,10 @@ class MainWindow(QMainWindow):
         lay.addStretch(1)
         self.update_note = label("", "UpdateNote")
         self.update_note.setVisible(False)
+        self.veyra_stop = Button("Stop Waiting", "ghost")
+        self.veyra_stop.setVisible(False)
+        self.veyra_stop.clicked.connect(lambda: self._stop_veyra_watch())
+        lay.addWidget(self.veyra_stop)
         self.update_button = Button("Update…", "ghost")
         self.update_button.setVisible(False)
         self.update_button.clicked.connect(self._open_update_dialog)
@@ -590,6 +594,11 @@ class MainWindow(QMainWindow):
         g = gpu.graphics()
         olay.addWidget(separator())
         olay.addWidget(PropertyList([("Graphics", g.primary), ("DLSS", g.dlss_short)], key_width=110))
+        if veyra.supported():
+            vbtn = Button("DLSS 5 Look in Veyra…", "secondary")
+            vbtn.setToolTip("Opens this clip in Veyra, a free third-party Windows app (needs an NVIDIA RTX card).")
+            vbtn.clicked.connect(self._open_in_veyra)
+            olay.addWidget(vbtn)
         right.addWidget(out)
 
         dest, dlay = panel(spacing=10)
@@ -704,6 +713,8 @@ class MainWindow(QMainWindow):
             return
         if not self._license_allows_export():
             return
+        if getattr(self, "veyra_timer", None) and self.veyra_timer.isActive():
+            self._stop_veyra_watch()
         self.busy = True
         a = self.analysis
         self.work_file.setText(os.path.basename(a.info.path))
@@ -895,6 +906,82 @@ class MainWindow(QMainWindow):
         lay = QVBoxLayout(page)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(scroll(content))
+
+    # ----- Veyra (third-party, Windows) -----
+
+    def _open_in_veyra(self) -> None:
+        if not self.analysis:
+            return
+        g = gpu.graphics()
+        exe = veyra.find(self.settings.value("veyra/path", "", type=str))
+        if not exe:
+            box = QMessageBox(self)
+            box.setWindowTitle("Veyra")
+            box.setText("Veyra isn't installed yet.")
+            box.setInformativeText(
+                "Veyra is a free Windows app, made by others, that adds a DLSS 5-style look on NVIDIA RTX "
+                "cards. Download it only from its GitHub Releases page; fake sites have spread infected "
+                "copies. Then click Locate Veyra and choose Veyra.exe.")
+            get = box.addButton("Get Veyra", QMessageBox.AcceptRole)
+            locate = box.addButton("Locate Veyra…", QMessageBox.ActionRole)
+            box.addButton(QMessageBox.Cancel)
+            box.exec()
+            if box.clickedButton() is get:
+                QDesktopServices.openUrl(QUrl(veyra.RELEASES_URL))
+                return
+            if box.clickedButton() is not locate:
+                return
+            path, _ = QFileDialog.getOpenFileName(self, "Locate Veyra", os.path.expanduser("~"), "Programs (*.exe)")
+            if not path:
+                return
+            if not veyra.looks_like_veyra(path):
+                QMessageBox.warning(self, APP_NAME, "That doesn't look like Veyra.exe.")
+                return
+            self.settings.setValue("veyra/path", path)
+            exe = path
+        started = time.time()
+        try:
+            veyra.open_clip(exe, self.analysis.info.path)
+        except OSError as exc:
+            QMessageBox.warning(self, APP_NAME, f"Veyra couldn't be opened.\n\n{exc}")
+            return
+        self._watch_veyra(exe, started)
+        note = "" if g.dlss5 else ("\n\nVeyra's DLSS 5 look needs an NVIDIA RTX graphics card; this computer has "
+                                   f"{g.primary}.")
+        QMessageBox.information(self, APP_NAME, "Veyra is opening with your clip. Turn on its DLSS 5 option and "
+                                "export the video. When the export finishes, CrispClip picks it up automatically "
+                                f"for your full-quality TikTok export.{note}")
+
+    def _watch_veyra(self, exe: str, started: float) -> None:
+        clip = self.analysis.info.path
+        self.veyra_watcher = veyra.ExportWatcher(veyra.default_watch_folders(clip, exe), started, exclude=clip)
+        self.veyra_deadline = started + 3 * 3600
+        if not hasattr(self, "veyra_timer"):
+            self.veyra_timer = QTimer(self)
+            self.veyra_timer.setInterval(3000)
+            self.veyra_timer.timeout.connect(self._poll_veyra)
+        self.veyra_timer.start()
+        self.update_note.setText("Waiting for Veyra's export…")
+        self.update_note.setVisible(True)
+        self.veyra_stop.setVisible(True)
+
+    def _stop_veyra_watch(self, note: str = "") -> None:
+        if hasattr(self, "veyra_timer"):
+            self.veyra_timer.stop()
+        self.veyra_stop.setVisible(False)
+        self.update_note.setText(note)
+        self.update_note.setVisible(bool(note))
+
+    def _poll_veyra(self) -> None:
+        if time.time() > self.veyra_deadline:
+            self._stop_veyra_watch()
+            return
+        if self.busy:
+            return
+        path = self.veyra_watcher.poll()
+        if path:
+            self._stop_veyra_watch(f"Loaded Veyra's export: {os.path.basename(path)}")
+            self.open_video(path)
 
     # ----- license -----
 
