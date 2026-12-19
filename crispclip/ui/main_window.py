@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (QCheckBox, QDialog, QFileDialog, QFrame, QHBoxLay
 from .. import APP_NAME, APP_SHORT, CREDIT_LINE, DEVELOPER, VERSION
 from ..core import checks as checks_mod
 from ..core import gpu, pipeline, updates, veyra
+from .. import whats_new
 from ..core.encoder import Cancelled
 from ..core.presets import MAX_QUALITY
 from ..core.tools import ToolMissing, find_tool, tool_summary
@@ -265,10 +266,13 @@ class AboutDialog(QDialog):
         self.update_status.setAlignment(Qt.AlignCenter)
         lay.addWidget(self.update_status)
         row = QHBoxLayout()
+        news = Button("What's New", "ghost")
+        news.clicked.connect(lambda: window.show_whats_new())
         check = Button("Check for Updates", "secondary")
         check.clicked.connect(lambda: (self.update_status.setText("Checking…"), window.check_updates(manual=True)))
         close = Button("Close", "primary")
         close.clicked.connect(self.accept)
+        row.addWidget(news)
         row.addWidget(check)
         row.addStretch(1)
         row.addWidget(close)
@@ -339,6 +343,7 @@ class MainWindow(QMainWindow):
         self._refresh_license_ui()
         if check_updates_on_start:
             QTimer.singleShot(1500, self._license_startup)
+            QTimer.singleShot(900, self._maybe_whats_new)
         if check_updates_on_start and self.settings.value("updates/auto", True, type=bool):
             last = self.settings.value("updates/last_check", 0.0, type=float)
             if time.time() - last > UPDATE_INTERVAL_S:
@@ -594,11 +599,13 @@ class MainWindow(QMainWindow):
         g = gpu.graphics()
         olay.addWidget(separator())
         olay.addWidget(PropertyList([("Graphics", g.primary), ("DLSS", g.dlss_short)], key_width=110))
-        if veyra.supported():
-            vbtn = Button("DLSS 5 Look in Veyra…", "secondary")
-            vbtn.setToolTip("Opens this clip in Veyra, a free third-party Windows app (needs an NVIDIA RTX card).")
-            vbtn.clicked.connect(self._open_in_veyra)
-            olay.addWidget(vbtn)
+        can_use, reason = veyra.availability(g.rtx_series)
+        vbtn = Button("DLSS 5 Look in Veyra…", "secondary")
+        vbtn.setToolTip("Opens this clip in Veyra, a free third-party Windows app, then loads its export back.")
+        vbtn.setEnabled(can_use)
+        vbtn.clicked.connect(self._open_in_veyra)
+        olay.addWidget(vbtn)
+        olay.addWidget(label(reason, "Faint", wrap=True))
         right.addWidget(out)
 
         dest, dlay = panel(spacing=10)
@@ -906,6 +913,25 @@ class MainWindow(QMainWindow):
         lay = QVBoxLayout(page)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(scroll(content))
+
+    # ----- what's new -----
+
+    def _maybe_whats_new(self) -> None:
+        last = self.settings.value("app/last_version", "", type=str)
+        self.settings.setValue("app/last_version", VERSION)
+        if whats_new.should_show(last, VERSION):
+            self.show_whats_new(last)
+
+    def show_whats_new(self, since: str = "1.0.0") -> None:
+        sections = whats_new.notes_since(since, VERSION) or whats_new.notes_since("0", VERSION)[:1]
+        text = "".join(f"<p><b>Version {v}</b></p><ul>" + "".join(f"<li>{item}</li>" for item in items) + "</ul>"
+                       for v, items in sections)
+        box = QMessageBox(self)
+        box.setWindowTitle("What's New")
+        box.setIconPixmap(theme.icon_pixmap(56))
+        box.setTextFormat(Qt.RichText)
+        box.setText(f"<h3 style='margin:0'>What's new in CrispClip {VERSION}</h3>{text}")
+        box.exec()
 
     # ----- Veyra (third-party, Windows) -----
 

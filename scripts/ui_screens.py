@@ -89,15 +89,51 @@ def main():
     about = AboutDialog(win)
     about.show()
     snap("6_about.png", about)
+    about.update_status.setText("Checking…")
+    snap("6b_about_checking.png", about)
+    from crispclip import VERSION
+    about.update_status.setText(f"You're up to date ({VERSION}).")
+    snap("6c_about_up_to_date.png", about)
+    about.update_status.setText("Version 1.2.0 is available.")
+    snap("6d_about_new_version.png", about)
     about.close()
 
-    fake = updates.UpdateInfo(version="1.1.0", notes="**What's new**\n\n- Faster analysis\n- Smoother progress\n"
-                              "- Bug fixes", page_url=updates.RELEASES_PAGE, asset_name="CrispClip-macOS-Intel.dmg",
-                              asset_url="https://example.invalid/x.dmg", asset_size=72_000_000, asset_sha256=None)
+    win.stack.setCurrentWidget(win.empty_page)
+    win.update_note.setText("Version 1.2.0 is available")
+    win.update_note.setVisible(True)
+    win.update_button.setVisible(True)
+    snap("7a_update_banner.png")
+    win.update_note.setVisible(False)
+    win.update_button.setVisible(False)
+
+    notes = ("## What's new\n- Faster analysis of long clips\n- Smoother progress bar\n- Small fixes")
+    fake = updates.UpdateInfo(version="1.2.0", notes=notes, page_url=updates.RELEASES_PAGE,
+                              asset_name="CrispClip-macOS-Intel.dmg", asset_url="https://example.invalid/x.dmg",
+                              asset_size=108_000_000, asset_sha256=None)
     dialog = UpdateDialog(fake, win.settings, win)
     dialog.show()
-    snap("7_update.png", dialog)
+    snap("7b_update_dialog.png", dialog)
+    dialog.install.setEnabled(False)
+    dialog.skip.setEnabled(False)
+    dialog.later.setText("Cancel")
+    dialog.bar.setVisible(True)
+    dialog.bar.setValue(420)
+    dialog.status.setVisible(True)
+    dialog.status.setText("Downloading CrispClip-macOS-Intel.dmg (108.0 MB)…")
+    snap("7c_update_downloading.png", dialog)
     dialog.close()
+
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QMessageBox
+
+    def grab_box():
+        for w in app.topLevelWidgets():
+            if isinstance(w, QMessageBox) and w.isVisible():
+                settle(app, 0.3)
+                w.grab().save(os.path.join(out_dir, "8_whats_new.png"))
+                w.done(0)
+    QTimer.singleShot(600, grab_box)
+    win.show_whats_new("1.1.0")
     print("saved to", out_dir)
 
 

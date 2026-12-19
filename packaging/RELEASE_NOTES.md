@@ -1,6 +1,10 @@
-**CrispClip By FastAli 1.1.1** · Software developed by Syed Ali Asghar
+**CrispClip By FastAli 1.1.2** · Software developed by Syed Ali Asghar
 
-## What's new in 1.1.1
+## What's new in 1.1.2
+- **DLSS 5 Look for everyone:** the button now shows on every computer, and works on Windows PCs with an NVIDIA RTX 30-series or newer card. Other computers see why it's unavailable.
+- **What's New window** after each update (also in About → What's New).
+
+## In 1.1.1
 - **DLSS check:** CrispClip shows your graphics card and whether it supports NVIDIA DLSS 5.
 - **DLSS 5 look on Windows:** on PCs with an NVIDIA RTX card, "DLSS 5 Look in Veyra…" opens your clip in Veyra, a free third-party app. When Veyra finishes exporting, CrispClip loads the result automatically for your TikTok export.
 

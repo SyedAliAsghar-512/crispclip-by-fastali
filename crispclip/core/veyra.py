@@ -19,6 +19,20 @@ def supported() -> bool:
     return os.name == "nt"
 
 
+def availability(rtx_series: int | None, windows: bool | None = None) -> tuple[bool, str]:
+    """Whether the DLSS 5 look can be used here, and why not. Veyra needs Windows and an RTX 30 card or newer."""
+    windows = supported() if windows is None else windows
+    if not windows:
+        return False, "Needs a Windows PC with an NVIDIA RTX 30-series or newer graphics card."
+    if not rtx_series:
+        return False, "Needs an NVIDIA RTX 30-series or newer graphics card. This PC doesn't have one."
+    if rtx_series < 30:
+        return False, f"Needs an NVIDIA RTX 30-series or newer card. This PC has an RTX {rtx_series} series card."
+    if rtx_series < 50:
+        return True, "Works on this PC. RTX 50-series cards give the best DLSS 5 results."
+    return True, "Works on this PC."
+
+
 def _guesses() -> list[str]:
     env = os.environ.get
     roots = [env("LOCALAPPDATA", ""), os.path.join(env("LOCALAPPDATA", ""), "Programs"), env("ProgramFiles", ""),

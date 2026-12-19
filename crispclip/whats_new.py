@@ -1,0 +1,32 @@
+"""What's new in each version, shown once after an update (newest first)."""
+
+NOTES = {
+    "1.1.2": [
+        "The DLSS 5 Look button now shows for everyone, and works on Windows PCs with an NVIDIA RTX 30-series "
+        "or newer card.",
+        "A What's New window like this one after each update.",
+    ],
+    "1.1.1": [
+        "DLSS check: see your graphics card and whether it supports NVIDIA DLSS 5.",
+        "DLSS 5 Look on Windows: opens your clip in Veyra, a free third-party app, and loads its export back "
+        "automatically.",
+    ],
+    "1.1.0": [
+        "Licenses: 3 free exports, then Monthly (Rs 1,000) or Lifetime (Rs 10,000), paid by bank transfer.",
+        "Your key is emailed and activates CrispClip automatically, even offline.",
+    ],
+}
+
+
+def _key(version: str) -> tuple[int, ...]:
+    return tuple(int(x) for x in version.split(".") if x.isdigit())
+
+
+def should_show(last_seen: str | None, current: str) -> bool:
+    """Show after an update, not on a brand-new install."""
+    return bool(last_seen) and _key(current) > _key(last_seen)
+
+
+def notes_since(last_seen: str, current: str) -> list[tuple[str, list[str]]]:
+    return [(v, items) for v, items in sorted(NOTES.items(), key=lambda kv: _key(kv[0]), reverse=True)
+            if _key(last_seen) < _key(v) <= _key(current)]

@@ -35,12 +35,14 @@ def test_button_only_on_windows(monkeypatch, tmp_path):
     app = QApplication.instance() or QApplication([])
     clip = make_clip(tmp_path / "v.mp4", size="1280x720", rate=30, seconds=1)
     analysis = pipeline.analyze(clip)
-    for windows, expected in ((False, 0), (True, 1)):
+    from crispclip.core import gpu
+    for windows, rtx, enabled in ((False, None, False), (True, None, False), (True, 50, True)):
         monkeypatch.setattr(veyra, "supported", lambda w=windows: w)
+        monkeypatch.setattr(gpu, "graphics", lambda r=rtx: gpu.classify([f"NVIDIA GeForce RTX {r}70"] if r else ["Intel UHD"]))
         win = MainWindow(check_updates_on_start=False)
         win._on_analyzed(analysis)
         found = [b for b in win.review_page.findChildren(Button) if "Veyra" in b.text()]
-        assert len(found) == expected
+        assert len(found) == 1 and found[0].isEnabled() == enabled  # shown to everyone
         win.close()
 
 
@@ -78,3 +80,12 @@ def test_crispclip_outputs_are_never_taken_for_veyra_exports(tmp_path):
     for name in ("output.mp4", "output3.mp4", "output-normal.mp4"):
         (tmp_path / name).write_bytes(b"x" * 50)
     assert watcher.poll() is None and watcher.poll() is None
+
+
+def test_dlss5_look_availability():
+    assert veyra.availability(None, windows=False)[0] is False  # Macs
+    assert veyra.availability(None, windows=True)[0] is False   # Windows without RTX
+    assert veyra.availability(20, windows=True)[0] is False     # too old
+    ok30, msg30 = veyra.availability(30, windows=True)
+    assert ok30 and "RTX 50" in msg30
+    assert veyra.availability(50, windows=True) == (True, "Works on this PC.")
