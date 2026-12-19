@@ -27,16 +27,11 @@ def _selftest(out_dir: str) -> int:
     os.makedirs(out_dir, exist_ok=True)
     win.grab().save(os.path.join(out_dir, "selftest_start.png"))
     def crypto_ok() -> bool:
-        """Sign and verify a throwaway key, proving the bundled crypto library works."""
-        try:
-            from datetime import date
-            from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-            from .licensing import keys
-            k = Ed25519PrivateKey.generate()
-            text, _ = keys.make_key(k, "AB12-CD34-EF56-7890", "lifetime", date.today(), None)
-            return keys.read_key(text, k.public_key(), "AB12-CD34-EF56-7890").plan == "lifetime"
-        except Exception:  # noqa: BLE001
-            return False
+        """Check the RFC 8032 test vector with the built-in signature checker."""
+        from .licensing import ed25519
+        pub = bytes.fromhex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")
+        sig = bytes.fromhex("e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b")
+        return ed25519.verify(pub, b"", sig) and not ed25519.verify(pub, b"x", sig)
 
     report = {
         "app": APP_NAME,

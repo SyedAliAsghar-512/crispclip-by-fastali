@@ -1,3 +1,7 @@
 -r requirements.txt
 pyinstaller>=6.10
 pytest>=8
+# Key Maker (signing) and tests only; the app itself checks signatures in pure Python.
+# Intel Macs: 48.x is the last release with a prebuilt wheel.
+cryptography>=42,<49; sys_platform == "darwin" and platform_machine == "x86_64"
+cryptography>=42; sys_platform != "darwin" or platform_machine != "x86_64"

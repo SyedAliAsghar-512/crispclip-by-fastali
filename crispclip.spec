@@ -26,7 +26,7 @@ datas = [
     ("crispclip/store_config.json", "crispclip"),
 ]
 
-excludes = ["keymaker", "tkinter", "unittest", "pydoc", "PySide6.QtNetwork", "PySide6.QtQml", "PySide6.QtQuick",
+excludes = ["keymaker", "cryptography", "tkinter", "unittest", "pydoc", "PySide6.QtNetwork", "PySide6.QtQml", "PySide6.QtQuick",
             "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.Qt3DCore", "PySide6.QtMultimedia",
             "PySide6.QtSql", "PySide6.QtTest", "PySide6.QtPdf", "PySide6.QtCharts"]
 

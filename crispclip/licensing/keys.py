@@ -14,8 +14,7 @@ import struct
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+from . import ed25519
 
 VERSION = 1
 EPOCH = date(2026, 1, 1)
@@ -69,24 +68,29 @@ def parse_key_text(text: str) -> bytes:
         raise KeyError_("That doesn't look like a CrispClip key. Copy the whole key from the email.") from exc
 
 
-def make_key(private_key: Ed25519PrivateKey, machine_id: str, plan: str, issued: date,
+def make_key(private_key, machine_id: str, plan: str, issued: date,
              expires: date | None, key_id: bytes | None = None) -> tuple[str, str]:
-    """Return (key text, key id). Used by the Key Maker only."""
+    """Return (key text, key id). Key Maker only: `private_key` is a cryptography Ed25519PrivateKey."""
     key_id = key_id or os.urandom(4)
     payload = PAYLOAD.pack(VERSION, PLAN_CODES[plan], key_id, _days(issued),
                            _days(expires) if expires else 0, machine_tag(machine_id))
     return format_key(payload + private_key.sign(payload)), "K-" + key_id.hex().upper()
 
 
-def read_key(text: str, public_key: Ed25519PublicKey, machine_id: str) -> License:
+def _raw_public(public_key) -> bytes:
+    if isinstance(public_key, (bytes, bytearray)):
+        return bytes(public_key)
+    from cryptography.hazmat.primitives import serialization  # only when a cryptography key is passed
+    return public_key.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+
+
+def read_key(text: str, public_key, machine_id: str) -> License:
     raw = parse_key_text(text)
     if len(raw) != PAYLOAD.size + 64:
         raise KeyError_("That key is incomplete. Copy the whole key from the email.")
     payload, signature = raw[:PAYLOAD.size], raw[PAYLOAD.size:]
-    try:
-        public_key.verify(signature, payload)
-    except InvalidSignature as exc:
-        raise KeyError_("That key isn't valid. Check you copied all of it.") from exc
+    if not ed25519.verify(_raw_public(public_key), payload, signature):
+        raise KeyError_("That key isn't valid. Check you copied all of it.")
     version, plan_code, key_id, issued, expires, tag = PAYLOAD.unpack(payload)
     if version != VERSION or plan_code not in PLANS:
         raise KeyError_("This key is for a different version of CrispClip.")
@@ -97,5 +101,8 @@ def read_key(text: str, public_key: Ed25519PublicKey, machine_id: str) -> Licens
                    _date(expires) if expires else None, tag)
 
 
-def public_key_from_b64(text: str) -> Ed25519PublicKey:
-    return Ed25519PublicKey.from_public_bytes(base64.b64decode(text))
+def public_key_from_b64(text: str) -> bytes:
+    raw = base64.b64decode(text)
+    if len(raw) != 32:
+        raise ValueError("The public key must be 32 bytes.")
+    return raw
