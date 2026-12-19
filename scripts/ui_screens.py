@@ -114,7 +114,6 @@ def main():
     dialog.show()
     snap("7b_update_dialog.png", dialog)
     dialog.install.setEnabled(False)
-    dialog.skip.setEnabled(False)
     dialog.later.setText("Cancel")
     dialog.bar.setVisible(True)
     dialog.bar.setValue(420)

@@ -6,8 +6,10 @@ import re
 APP = "CrispClip Key Maker"
 VERSION = re.search(r'VERSION = "([^"]+)"', open("crispclip/__init__.py", encoding="utf-8").read()).group(1)
 
-a = Analysis(["run_keymaker.py"], pathex=["."], binaries=[],
-             datas=[("crispclip/store_config.json", "crispclip")],
+from PyInstaller.utils.hooks import collect_data_files
+
+a = Analysis(["run_keymaker.py"], pathex=["."], binaries=[], hiddenimports=["certifi"],
+             datas=collect_data_files("certifi") + [("crispclip/store_config.json", "crispclip")],
              excludes=["tkinter", "unittest", "pydoc", "PySide6.QtQml", "PySide6.QtQuick", "PySide6.QtWebEngineCore",
                        "PySide6.QtMultimedia", "PySide6.QtPdf", "PySide6.QtCharts"],
              noarchive=False)

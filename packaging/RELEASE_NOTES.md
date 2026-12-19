@@ -1,6 +1,13 @@
-**CrispClip By FastAli 1.1.2** · Software developed by Syed Ali Asghar
+**CrispClip By FastAli 1.1.3** · Software developed by Syed Ali Asghar
 
-## What's new in 1.1.2
+## What's new in 1.1.3
+- **Fixed on Mac:** sending an order and checking for updates no longer fail with "couldn't reach the server".
+- **Updates from the website:** faster, more reliable update checks.
+- **Always up to date:** CrispClip checks for updates every time it opens, and some updates can be marked as required.
+
+**Mac users on 1.1.2 or older:** download 1.1.3 once from the website. After that, updates arrive in the app.
+
+## In 1.1.2
 - **DLSS 5 Look for everyone:** the button now shows on every computer, and works on Windows PCs with an NVIDIA RTX 30-series or newer card. Other computers see why it's unavailable.
 - **What's New window** after each update (also in About → What's New).
 

@@ -19,7 +19,9 @@ for name in ("ffmpeg", "ffprobe"):
 if len(binaries) < 2:
     print("WARNING: ffmpeg/ffprobe not found in ./bin; the build will rely on a system FFmpeg.")
 
-datas = [
+from PyInstaller.utils.hooks import collect_data_files
+
+datas = collect_data_files("certifi") + [  # trusted HTTPS certificates (see crispclip/net.py)
     ("LICENSE", "licenses"),
     ("THIRD_PARTY_NOTICES.md", "licenses"),
     ("crispclip/vendor/LICENSE.tiktok-lossless-upload", "licenses"),
@@ -35,7 +37,7 @@ a = Analysis(
     pathex=["."],
     binaries=binaries,
     datas=datas,
-    hiddenimports=[],
+    hiddenimports=["certifi"],
     excludes=excludes,
     noarchive=False,
 )

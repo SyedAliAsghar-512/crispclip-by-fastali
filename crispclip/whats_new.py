@@ -1,6 +1,11 @@
 """What's new in each version, shown once after an update (newest first)."""
 
 NOTES = {
+    "1.1.3": [
+        "Fixed on Mac: sending an order and checking for updates no longer say they couldn't reach the server.",
+        "Updates now come from the CrispClip website, faster and more reliable.",
+        "CrispClip checks for updates every time it opens. Some updates can be marked as required.",
+    ],
     "1.1.2": [
         "The DLSS 5 Look button now shows for everyone, and works on Windows PCs with an NVIDIA RTX 30-series "
         "or newer card.",

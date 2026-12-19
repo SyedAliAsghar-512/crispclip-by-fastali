@@ -1,13 +1,15 @@
-"""Check GitHub Releases for a newer version, download it and start the installer.
+"""Check for a newer version, download it and start the installer.
 
-The check sends one anonymous request to the GitHub API (no personal data). Downloads are
-checked against the size and SHA-256 digest GitHub reports for the release file.
+The app first reads latest.json from the website (GitHub Pages: no rate limit), and falls back
+to the GitHub Releases API. Neither request carries personal data. Downloads are checked against
+the size and SHA-256 digest published for the release file.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import time
 import os
 import platform
 import re
@@ -24,6 +26,7 @@ RELEASES_REPO = "SyedAliAsghar-512/crispclip"
 LATEST_API = f"https://api.github.com/repos/{RELEASES_REPO}/releases/latest"
 RELEASES_PAGE = f"https://github.com/{RELEASES_REPO}/releases/latest"
 WEBSITE = "https://syedaliasghar-512.github.io/crispclip/"
+LATEST_JSON = WEBSITE + "latest.json"
 
 ASSETS = {
     "windows": "CrispClip-Windows-Setup.exe",
@@ -45,6 +48,7 @@ class UpdateInfo:
     asset_url: str | None
     asset_size: int
     asset_sha256: str | None
+    required: bool = False  # the owner marked this release as a must-install update
 
 
 def parse_version(text: str) -> tuple[int, ...]:
@@ -71,8 +75,38 @@ def platform_key() -> str | None:
     return None
 
 
+def _from_website(timeout: float) -> UpdateInfo | None | bool:
+    """Read latest.json. Returns UpdateInfo, None (up to date) or False (couldn't read it)."""
+    url = f"{LATEST_JSON}?t={int(time.time() // 300)}"  # changes every 5 min: skips stale caches
+    req = urllib.request.Request(url, headers={"User-Agent": f"CrispClip/{VERSION}", "Cache-Control": "no-cache"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        version = str(data["version"])
+    except Exception:  # noqa: BLE001 - fall back to the GitHub API
+        return False
+    if not is_newer(version):
+        return None
+    wanted = ASSETS.get(platform_key() or "")
+    asset = (data.get("assets") or {}).get(wanted or "", {})
+    return UpdateInfo(
+        version=version.lstrip("v"),
+        notes=str(data.get("notes") or "").strip(),
+        page_url=str(data.get("page_url") or RELEASES_PAGE),
+        asset_name=wanted if asset.get("url") else None,
+        asset_url=asset.get("url"),
+        asset_size=int(asset.get("size") or 0),
+        asset_sha256=asset.get("sha256"),
+        required=bool(data.get("required")) or (bool(data.get("min_version"))
+                                                 and is_newer(str(data.get("min_version")))),
+    )
+
+
 def check(timeout: float = 8.0) -> UpdateInfo | None:
     """Return details of a newer release, or None when this version is current."""
+    site = _from_website(timeout)
+    if site is not False:
+        return site
     req = urllib.request.Request(LATEST_API, headers={
         "Accept": "application/vnd.github+json",
         "User-Agent": f"CrispClip/{VERSION}",

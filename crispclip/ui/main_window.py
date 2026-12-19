@@ -135,8 +135,11 @@ class UpdateDialog(QDialog):
         top.addWidget(icon, 0, Qt.AlignTop)
         words = QVBoxLayout()
         words.setSpacing(2)
-        words.addWidget(label(f"{APP_SHORT} {info.version} is available", "PageTitle"))
-        words.addWidget(label(f"You have version {VERSION}.", "Muted"))
+        title = f"Update required: {APP_SHORT} {info.version}" if info.required else \
+            f"{APP_SHORT} {info.version} is available"
+        words.addWidget(label(title, "PageTitle"))
+        words.addWidget(label(f"You have version {VERSION}." + (" Install this update to keep using CrispClip."
+                                                                 if info.required else ""), "Muted", wrap=True))
         top.addLayout(words, 1)
         lay.addLayout(top)
         notes = QTextBrowser()
@@ -144,10 +147,6 @@ class UpdateDialog(QDialog):
         notes.setMarkdown(info.notes or "Bug fixes and improvements.")
         notes.setMinimumHeight(160)
         lay.addWidget(notes)
-        self.auto = QCheckBox("Check for updates automatically")
-        self.auto.setChecked(settings.value("updates/auto", True, type=bool))
-        self.auto.toggled.connect(lambda on: settings.setValue("updates/auto", on))
-        lay.addWidget(self.auto)
         self.bar = SmoothProgress()
         self.bar.setAccessibleName("Download progress")
         self.bar.setVisible(False)
@@ -156,15 +155,12 @@ class UpdateDialog(QDialog):
         self.status.setVisible(False)
         lay.addWidget(self.status)
         row = QHBoxLayout()
-        self.skip = Button("Skip This Version", "ghost")
-        self.later = Button("Later", "secondary")
+        self.later = Button("Quit CrispClip" if info.required else "Later", "secondary")
         self.install = Button("Download and Install" if info.asset_url else "Open Download Page", "primary")
-        row.addWidget(self.skip)
         row.addStretch(1)
         row.addWidget(self.later)
         row.addWidget(self.install)
         lay.addLayout(row)
-        self.skip.clicked.connect(self._skip)
         self.later.clicked.connect(self._later)
         self.install.clicked.connect(self._install)
         self.install.setDefault(True)
@@ -172,13 +168,18 @@ class UpdateDialog(QDialog):
         self.downloaded.connect(self._run_installer)
         self.downloadFailed.connect(self._failed)
 
-    def _skip(self):
-        self.settings.setValue("updates/skipped", self.info.version)
-        self.reject()
-
     def _later(self):
         self.cancel.set()
         self.reject()
+        if self.info.required and self.parent():
+            QTimer.singleShot(0, self.parent().close)  # required update: no using the old version
+
+    def reject(self):
+        # Esc or the window's close button on a required update also means "quit"
+        super().reject()
+        if self.info.required and self.parent() and not self.cancel.is_set():
+            self.cancel.set()
+            QTimer.singleShot(0, self.parent().close)
 
     def _install(self):
         if not self.info.asset_url:
@@ -186,8 +187,8 @@ class UpdateDialog(QDialog):
             self.accept()
             return
         self.install.setEnabled(False)
-        self.skip.setEnabled(False)
-        self.later.setText("Cancel")
+        if not self.info.required:
+            self.later.setText("Cancel")
         self.bar.setVisible(True)
         self.status.setVisible(True)
         self.status.setText(f"Downloading {self.info.asset_name} ({fmt_size(self.info.asset_size)})…")
@@ -206,7 +207,8 @@ class UpdateDialog(QDialog):
             return
         self.status.setText(message)
         self.install.setEnabled(True)
-        self.later.setText("Later")
+        self.install.setText("Try Again")
+        self.later.setText("Quit CrispClip" if self.info.required else "Later")
 
     def _run_installer(self, path: str):
         try:
@@ -214,15 +216,23 @@ class UpdateDialog(QDialog):
         except Exception as exc:  # noqa: BLE001
             self._failed(str(exc))
             return
+        self.cancel.set()  # closing from here on is not "quit without updating"
         if IS_WINDOWS:
             self.status.setText("Installing… CrispClip will reopen when it's done.")
-            QTimer.singleShot(600, lambda: self.parent().close() if self.parent() else None)
+            delay = 600
         else:
-            self.status.setText("The installer is open. Drag CrispClip into Applications to replace the old "
-                                "version, then open it again.")
-        self.later.setText("Close")
-        self.later.clicked.disconnect()
-        self.later.clicked.connect(self.accept)
+            # the old app has to be closed for the new one to replace it
+            self.status.setText("The installer is open. CrispClip will close now: drag CrispClip into Applications "
+                                "to replace the old version, then open it again.")
+            delay = 3500
+        self.later.setVisible(False)
+        QTimer.singleShot(delay, self._close_app)
+
+    def _close_app(self):
+        parent = self.parent()
+        self.accept()
+        if parent:
+            parent.close()
 
 
 class AboutDialog(QDialog):
@@ -344,10 +354,8 @@ class MainWindow(QMainWindow):
         if check_updates_on_start:
             QTimer.singleShot(1500, self._license_startup)
             QTimer.singleShot(900, self._maybe_whats_new)
-        if check_updates_on_start and self.settings.value("updates/auto", True, type=bool):
-            last = self.settings.value("updates/last_check", 0.0, type=float)
-            if time.time() - last > UPDATE_INTERVAL_S:
-                QTimer.singleShot(2500, lambda: self.check_updates(manual=False))
+        if check_updates_on_start:
+            QTimer.singleShot(2500, lambda: self.check_updates(manual=False))  # every launch
 
     # ----- frame -----
 
@@ -717,6 +725,9 @@ class MainWindow(QMainWindow):
             return
         if not os.access(self.out_dir, os.W_OK):
             QMessageBox.warning(self, APP_NAME, "CrispClip can't save to that folder. Choose another one.")
+            return
+        if self.pending_update and self.pending_update.required:
+            self._open_update_dialog()
             return
         if not self._license_allows_export():
             return
@@ -1116,12 +1127,10 @@ class MainWindow(QMainWindow):
         self.pending_update = info
         if self.about:
             self.about.update_status.setText(f"Version {info.version} is available.")
-        if not manual and self.settings.value("updates/skipped", "", type=str) == info.version:
-            return
-        self.update_note.setText(f"Version {info.version} is available")
+        self.update_note.setText(f"Version {info.version} is {'required' if info.required else 'available'}")
         self.update_note.setVisible(True)
         self.update_button.setVisible(True)
-        if manual:
+        if not self.busy:
             self._open_update_dialog()
 
     def _on_update_none(self, manual: bool) -> None:

@@ -479,6 +479,8 @@ class KeyMakerWindow(QMainWindow):
 
 
 def main() -> int:
+    from crispclip import net
+    net.setup()  # HTTPS certificates for the order sheet
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     app.setStyle("Fusion")
