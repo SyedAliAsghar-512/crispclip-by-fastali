@@ -1,6 +1,10 @@
-**CrispClip By FastAli 1.1.4** · Software developed by Syed Ali Asghar
+**CrispClip By FastAli 1.1.5** · Software developed by Syed Ali Asghar
 
-## What's new in 1.1.4
+## What's new in 1.1.5
+- **Smooth Playback:** a lighter quality, 1080p 60 fps at 8 Mbps, that plays on TikTok without pausing to load on normal 4G and Wi-Fi. Max Quality (20 Mbps) stays for the sharpest picture on fast connections. Switch on the review screen; set the default in Settings > General.
+- **Veyra (DLSS 5 Look):** found wherever it's installed (including AppData\Local\Programs\Veyra (NVIDIA) and portable copies), opens your clip straight on Veyra's Professional page, with step-by-step instructions.
+
+## In 1.1.4
 - **Settings:** choose where exports are saved, check for updates, see your license, and more.
 - **Your license at a glance:** plan, days left, end date, activation date and key ID. Renew any time: each renewal adds 30 days on top of the days you have left. Monthly users can upgrade to Lifetime.
 - **Move your license to a new computer** from Settings > License. Your plan and end date stay the same.

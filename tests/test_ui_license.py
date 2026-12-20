@@ -102,3 +102,29 @@ def test_top_bar_and_settings(qapp, tmp_path, monkeypatch):
     assert default_out_dir(win.settings, str(tmp_path / "clip.mov")) == str(folder)
     dialog.mode_video.setChecked(True)
     win.close()
+
+
+def test_quality_switch_on_review_and_default_in_settings(qapp, tmp_path):
+    from crispclip.core import pipeline
+    from crispclip.core.media import FrameTiming
+    from crispclip.ui.main_window import MainWindow
+    from crispclip.ui.settings_dialog import SettingsDialog
+    from crispclip.ui.widgets import Segmented
+    from test_rules import info
+    win = MainWindow(check_updates_on_start=False)
+    win.settings.setValue("output/preset", "max")
+    a = pipeline.Analysis(info=info(path=str(tmp_path / "clip.mov")), timing=FrameTiming(frames=600, typical_gap_ms=16.67,
+                          steady_fps=60, uneven_gaps=0, long_gaps=0, longest_gap_ms=16.7), detail=None, thumb_path=None,
+                          can_tonemap=True)
+    win._on_analyzed(a)
+    seg = win.review_page.findChild(Segmented)
+    assert seg.current() == "max" and win.preset.key == "max"
+    win._set_preset("smooth")
+    page_text = " ".join(l.text() for l in win.review_page.findChildren(__import__("PySide6.QtWidgets", fromlist=["QLabel"]).QLabel))
+    assert win.preset.key == "smooth" and "8 Mbps" in page_text and win.review_page.findChild(Segmented).current() == "smooth"
+    dialog = SettingsDialog(win, "General")
+    smooth_radio = next(r for r in dialog.findChildren(__import__("PySide6.QtWidgets", fromlist=["QRadioButton"]).QRadioButton)
+                        if r.text().startswith("Smooth Playback"))
+    smooth_radio.setChecked(True)
+    assert win.settings.value("output/preset") == "smooth"
+    win.close()

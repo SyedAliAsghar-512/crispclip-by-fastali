@@ -7,7 +7,7 @@ import os
 from PySide6.QtCore import (QEasingCurve, QPointF, QPropertyAnimation, QRectF, QSize, Qt, QVariantAnimation,
                             Signal)
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import (QFileDialog, QFrame, QGraphicsOpacityEffect, QGridLayout, QHBoxLayout, QLabel,
+from PySide6.QtWidgets import (QButtonGroup, QFileDialog, QFrame, QGraphicsOpacityEffect, QGridLayout, QHBoxLayout, QLabel,
                                QProgressBar, QPushButton, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
 
 from . import theme
@@ -145,6 +145,36 @@ class Button(QPushButton):
         p.setFont(self.font())
         p.drawText(r, Qt.AlignCenter, self.text())
         p.end()
+
+
+class Segmented(QFrame):
+    """A two-or-more option switch, like the quality choice."""
+
+    changed = Signal(str)
+
+    def __init__(self, options: list[tuple[str, str]], current: str, name: str = ""):
+        super().__init__()
+        self.setObjectName("Segmented")
+        self.setAccessibleName(name)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(3, 3, 3, 3)
+        lay.setSpacing(3)
+        group = QButtonGroup(self)
+        group.setExclusive(True)
+        self.buttons: dict[str, QPushButton] = {}
+        for key, text in options:
+            b = QPushButton(text)
+            b.setObjectName("Segment")
+            b.setCheckable(True)
+            b.setChecked(key == current)
+            b.setCursor(Qt.PointingHandCursor)
+            b.clicked.connect(lambda _checked=False, k=key: self.changed.emit(k))
+            group.addButton(b)
+            lay.addWidget(b, 1)
+            self.buttons[key] = b
+
+    def current(self) -> str:
+        return next((k for k, b in self.buttons.items() if b.isChecked()), "")
 
 
 class FadeStack(QStackedWidget):

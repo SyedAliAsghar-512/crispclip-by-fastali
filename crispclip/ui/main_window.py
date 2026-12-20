@@ -19,7 +19,7 @@ from ..core import checks as checks_mod
 from ..core import gpu, pipeline, updates, veyra
 from .. import whats_new
 from ..core.encoder import Cancelled
-from ..core.presets import MAX_QUALITY
+from ..core.presets import MAX_QUALITY, PRESETS, preset_for
 from ..core.tools import ToolMissing, find_tool, tool_summary
 from ..licensing import config as shop_config
 from ..licensing import fingerprint
@@ -29,8 +29,8 @@ from ..licensing.manager import LicenseError, LicenseManager
 from . import theme
 from .license_dialog import LicenseDialog
 from .settings_dialog import SettingsDialog, default_out_dir
-from .widgets import (Button, CompareTable, DropArea, FadeStack, IssueRow, PropertyList, SmoothProgress, StatusIcon,
-                      StepRow, choose_video, clear_layout, label, panel, rounded_pixmap, separator)
+from .widgets import (Button, CompareTable, DropArea, FadeStack, IssueRow, PropertyList, Segmented, SmoothProgress,
+                      StatusIcon, StepRow, choose_video, clear_layout, label, panel, rounded_pixmap, separator)
 
 TIKTOK_STUDIO_URL = "https://www.tiktok.com/tiktokstudio/upload"
 IS_MAC = sys.platform == "darwin"
@@ -249,6 +249,8 @@ class MainWindow(QMainWindow):
         self.settings = QSettings(QSettings.defaultFormat(), QSettings.UserScope, "FastAli", "CrispClip")
         self.analysis: pipeline.Analysis | None = None
         self.out_dir: str | None = self.settings.value("output/folder", "", type=str) or None
+        self.preset = preset_for(self.settings.value("output/preset", "max", type=str))
+        self._keep_normal: bool | None = None
         self.cancel_event: threading.Event | None = None
         self.busy = False
         self.work_started = 0.0
@@ -385,9 +387,9 @@ class MainWindow(QMainWindow):
         row.addStretch(1)
         lay.addLayout(row, 4)
         lay.addSpacing(14)
-        hint = label(f"Exports  {MAX_QUALITY.summary}", "Faint")
-        hint.setAlignment(Qt.AlignCenter)
-        lay.addWidget(hint)
+        self.preset_hint = label(f"{self.preset.name}  ·  {self.preset.summary}", "Faint")
+        self.preset_hint.setAlignment(Qt.AlignCenter)
+        lay.addWidget(self.preset_hint)
         self.tool_warning = label("", wrap=True)
         self.tool_warning.setAlignment(Qt.AlignCenter)
         self.tool_warning.setStyleSheet(f"color: {theme.LEVEL_COLORS['problem']};")
@@ -461,6 +463,8 @@ class MainWindow(QMainWindow):
         self.busy = False
         self.analysis = analysis
         self.out_dir = default_out_dir(self.settings, analysis.info.path)
+        self.preset = preset_for(self.settings.value("output/preset", "max", type=str))  # each video starts on the default
+        self._keep_normal = None
         self._build_review()
         self.stack.fade_to(self.review_page)
 
@@ -475,10 +479,18 @@ class MainWindow(QMainWindow):
         setattr(self, attr, new)
         return new
 
+    def _set_preset(self, key: str) -> None:
+        if key == self.preset.key or self.busy:
+            return
+        self.preset = preset_for(key)
+        self._keep_normal = self.keep_normal.isChecked()
+        self._build_review()
+        self.stack.setCurrentWidget(self.review_page)
+
     def _build_review(self) -> None:
         a = self.analysis
         info = a.info
-        plan = a.plan()
+        plan = a.plan(self.preset)
         page = self._replace_page("review_page")
 
         content = QWidget()
@@ -522,7 +534,7 @@ class MainWindow(QMainWindow):
         slay.addLayout(top)
         left.addWidget(src)
 
-        findings = a.findings()
+        findings = a.findings(self.preset)
         counts = {lvl: sum(1 for f in findings if f.level == lvl) for lvl in theme.LEVEL_COLORS}
         words = {"problem": ("problem", "problems"), "warning": ("warning", "warnings"),
                  "info": ("note", "notes"), "good": ("passed", "passed")}
@@ -545,7 +557,11 @@ class MainWindow(QMainWindow):
         right.setContentsMargins(0, 0, 0, 0)
         right.setSpacing(16)
         out, olay = panel()
-        olay.addLayout(panel_header("Output", MAX_QUALITY.name))
+        olay.addLayout(panel_header("Output"))
+        quality = Segmented([(p.key, p.name) for p in PRESETS.values()], self.preset.key, "Export quality")
+        quality.changed.connect(self._set_preset)
+        olay.addWidget(quality)
+        olay.addWidget(label(self.preset.description, "Faint", wrap=True))
         olay.addWidget(PropertyList([
             ("Format", "MP4 (H.264 + AAC)"),
             ("Resolution", f"{plan.width} × {plan.height}"),
@@ -585,7 +601,8 @@ class MainWindow(QMainWindow):
         dlay.addWidget(self.name_note)
         self.keep_normal = QCheckBox("Also save an unpatched copy")
         self.keep_normal.setToolTip("A normal MP4 for Instagram, YouTube or editing")
-        self.keep_normal.setChecked(self.settings.value("output/keep_normal", False, type=bool))
+        self.keep_normal.setChecked(self._keep_normal if self._keep_normal is not None
+                                    else self.settings.value("output/keep_normal", False, type=bool))
         dlay.addWidget(self.keep_normal)
         right.addWidget(dest)
 
@@ -762,11 +779,11 @@ class MainWindow(QMainWindow):
         self.work_started = time.monotonic()
         self.last_eta = None
         self.elapsed_timer.start()
-        out_dir, keep, cancel = self.out_dir, self.keep_normal.isChecked(), self.cancel_event
+        out_dir, keep, cancel, preset = self.out_dir, self.keep_normal.isChecked(), self.cancel_event, self.preset
 
         def work():
             try:
-                result = pipeline.process(a, MAX_QUALITY, out_dir, keep,
+                result = pipeline.process(a, preset, out_dir, keep,
                                           on_stage=self.bridge.stage.emit,
                                           on_progress=self.bridge.progress.emit,
                                           cancel=cancel)
@@ -971,14 +988,17 @@ class MainWindow(QMainWindow):
             return
         g = gpu.graphics()
         exe = veyra.find(self.settings.value("veyra/path", "", type=str))
+        if exe:
+            self.settings.setValue("veyra/path", exe)  # found once, opens instantly next time
         if not exe:
             box = QMessageBox(self)
             box.setWindowTitle("Veyra")
             box.setText("Veyra isn't installed yet.")
             box.setInformativeText(
                 "Veyra is a free Windows app, made by others, that adds a DLSS 5-style look on NVIDIA RTX "
-                "cards. Download it only from its GitHub Releases page; fake sites have spread infected "
-                "copies. Then click Locate Veyra and choose Veyra.exe.")
+                "cards. Download Veyra-…-NVIDIA-win64-setup.exe only from its GitHub Releases page; fake sites "
+                "have spread infected copies.\n\nAlready installed? Click Locate Veyra and choose Veyra.exe "
+                "(usually in AppData\\Local\\Programs\\Veyra (NVIDIA)).")
             get = box.addButton("Get Veyra", QMessageBox.AcceptRole)
             locate = box.addButton("Locate Veyra…", QMessageBox.ActionRole)
             box.addButton(QMessageBox.Cancel)
@@ -988,7 +1008,7 @@ class MainWindow(QMainWindow):
                 return
             if box.clickedButton() is not locate:
                 return
-            path, _ = QFileDialog.getOpenFileName(self, "Locate Veyra", os.path.expanduser("~"), "Programs (*.exe)")
+            path, _ = QFileDialog.getOpenFileName(self, "Locate Veyra", veyra.locate_start_folder(), "Programs (*.exe)")
             if not path:
                 return
             if not veyra.looks_like_veyra(path):
@@ -1005,9 +1025,16 @@ class MainWindow(QMainWindow):
         self._watch_veyra(exe, started)
         note = "" if g.dlss5 else ("\n\nVeyra's DLSS 5 look needs an NVIDIA RTX graphics card; this computer has "
                                    f"{g.primary}.")
-        QMessageBox.information(self, APP_NAME, "Veyra is opening with your clip. Turn on its DLSS 5 option and "
-                                "export the video. When the export finishes, CrispClip picks it up automatically "
-                                f"for your full-quality TikTok export.{note}")
+        QMessageBox.information(
+            self, APP_NAME,
+            "Veyra is opening your clip on its Professional page.\n\n"
+            "1. At the top, choose List. In the Picture tab, turn on NR (RTX50 · NVIDIA original on RTX 50 cards, "
+            "RTX20–50 · SF on others). Start with 1 layer and total strength 1.5–2.\n"
+            "2. Pause on a close-up and hold V to compare. The effect mainly changes people and faces seen up "
+            "close, so wide gameplay shots change little.\n"
+            "3. Move the mouse to the bottom edge, open Export, choose MP4 at 20–30 Mbps and save it next to "
+            "your clip.\n\n"
+            f"When the export finishes, CrispClip picks it up automatically for your TikTok export.{note}")
 
     def _watch_veyra(self, exe: str, started: float) -> None:
         clip = self.analysis.info.path
@@ -1071,6 +1098,10 @@ class MainWindow(QMainWindow):
         self.settings_dialog.exec()
         self.settings_dialog = None
         self._refresh_license_ui()
+        default = preset_for(self.settings.value("output/preset", "max", type=str))
+        self.preset_hint.setText(f"{default.name}  ·  {default.summary}")
+        if not self.analysis:
+            self.preset = default
 
     def _refresh_license_ui(self) -> None:
         if not hasattr(self, "license_button"):

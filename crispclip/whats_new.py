@@ -1,6 +1,12 @@
 """What's new in each version, shown once after an update (newest first)."""
 
 NOTES = {
+    "1.1.5": [
+        "New Smooth Playback quality: 1080p 60 fps at 8 Mbps, so your video plays on TikTok without pausing to "
+        "load on normal 4G and Wi-Fi. Switch on the review screen; set the default in Settings.",
+        "Veyra is found wherever it's installed, and opens your clip straight on its Professional page, with "
+        "step-by-step DLSS 5 instructions.",
+    ],
     "1.1.4": [
         "New Settings: choose where exports are saved, check for updates, see your license and more.",
         "Your license at a glance: plan, days left, end date and key ID. Renew any time: renewals add 30 days "

@@ -57,7 +57,12 @@ def review(info: MediaInfo, timing: FrameTiming | None, detail: float | None,
                         "never captured can't be brought back.",
                         "Before recording: turn off Low Power Mode, close background apps, and keep "
                         "the device cool. In the game, use the highest frame rate setting."))
-    if info.avg_fps and info.avg_fps < 50 and preset.allow_60fps:
+    if info.avg_fps and info.avg_fps < 50 and preset.force_60fps:
+        add(Finding(INFO, "Output will be 60 fps",
+                    f"The video runs at about {info.avg_fps:.0f} fps. Smooth Playback always exports 60 fps, so "
+                    "frames are shown twice: it plays the same, in a 60 fps file.",
+                    "For truly smoother motion, record at 60 fps."))
+    elif info.avg_fps and info.avg_fps < 50 and preset.allow_60fps:
         add(Finding(INFO, f"Output will be {plan.fps} fps",
                     f"The video runs at about {info.avg_fps:.0f} fps. CrispClip won't fake 60 fps by "
                     "repeating frames, because that adds size without adding smoothness.",

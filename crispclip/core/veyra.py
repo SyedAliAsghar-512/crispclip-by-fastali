@@ -33,22 +33,105 @@ def availability(rtx_series: int | None, windows: bool | None = None) -> tuple[b
     return True, "Works on this PC."
 
 
-def _guesses() -> list[str]:
-    env = os.environ.get
-    roots = [env("LOCALAPPDATA", ""), os.path.join(env("LOCALAPPDATA", ""), "Programs"), env("ProgramFiles", ""),
-             env("ProgramFiles(x86)", ""), os.path.join(os.path.expanduser("~"), "Downloads")]
-    folders = ("Veyra", "Veyra-NRVideo", "VeyraNRVideo", "Veyra NRVideo")
-    return [os.path.join(r, f, exe) for r in roots if r for f in folders for exe in EXE_NAMES]
+def search_roots(env=os.environ) -> list[str]:
+    """Where Veyra's installer (%LOCALAPPDATA%\\Programs\\Veyra (NVIDIA)) and unzipped portable copies end up."""
+    home = os.path.expanduser("~")
+    local = env.get("LOCALAPPDATA", os.path.join(home, "AppData", "Local"))
+    roots = [os.path.join(local, "Programs"), local, env.get("ProgramFiles", ""), env.get("ProgramFiles(x86)", ""),
+             os.path.join(home, "Downloads"), os.path.join(home, "Desktop"), os.path.join(home, "Documents"), home,
+             "C:\\", "D:\\"]
+    return [r for r in dict.fromkeys(roots) if r]
 
 
-def find(saved_path: str | None = None) -> str | None:
-    """The user's chosen Veyra.exe if it still exists, else a usual install location, else None."""
+def _exe_in(folder: str, depth: int = 2) -> list[str]:
+    """Veyra.exe in a folder or a couple of levels below it (portable ZIPs often add a folder)."""
+    found = [os.path.join(folder, exe) for exe in EXE_NAMES if os.path.isfile(os.path.join(folder, exe))]
+    if found or depth <= 0:
+        return found
+    try:
+        subs = [e.path for e in os.scandir(folder) if e.is_dir() and not e.name.startswith(".")]
+    except OSError:
+        return []
+    for sub in subs[:40]:
+        found += _exe_in(sub, depth - 1)
+    return found
+
+
+def _scan(roots: list[str]) -> list[str]:
+    hits = []
+    for root in roots:
+        try:
+            entries = [e for e in os.scandir(root) if e.is_dir() and e.name.lower().startswith("veyra")]
+        except OSError:
+            continue
+        for e in entries:
+            hits += _exe_in(e.path)
+    return hits
+
+
+def _registry() -> list[str]:
+    """Veyra as listed in Windows' installed apps (its installer registers Veyra.Win64.NVIDIA / .AMD)."""
+    if os.name != "nt":
+        return []
+    import winreg
+    hits = []
+    places = [(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Uninstall"),
+              (winreg.HKEY_LOCAL_MACHINE, r"Software\Microsoft\Windows\CurrentVersion\Uninstall"),
+              (winreg.HKEY_LOCAL_MACHINE, r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall")]
+    for hive, path in places:
+        try:
+            with winreg.OpenKey(hive, path) as key:
+                for i in range(winreg.QueryInfoKey(key)[0]):
+                    name = winreg.EnumKey(key, i)
+                    try:
+                        with winreg.OpenKey(key, name) as app:
+                            def value(v):
+                                try:
+                                    return str(winreg.QueryValueEx(app, v)[0])
+                                except OSError:
+                                    return ""
+                            if not (name.lower().startswith("veyra") or value("DisplayName").lower().startswith("veyra")):
+                                continue
+                            location = value("InstallLocation").strip().strip('"')
+                            icon = value("DisplayIcon").split(",")[0].strip().strip('"')
+                            if location:
+                                hits += _exe_in(location, 0)
+                            if icon.lower().endswith(".exe") and looks_like_veyra(icon) and os.path.isfile(icon):
+                                hits.append(icon)
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return hits
+
+
+def _rank(path: str) -> tuple:
+    parts = path.replace("\\", "/").lower().split("/")
+    own = "/".join(x for x in parts if x.startswith("veyra"))  # Veyra's own folders, not unrelated parents
+    return (0 if "nvidia" in own else 1, 0 if "programs" in parts else 1, len(path))  # the NVIDIA build first
+
+
+def candidates(roots: list[str] | None = None) -> list[str]:
+    hits = _registry() + _scan(roots if roots is not None else search_roots())
+    unique = list(dict.fromkeys(os.path.normpath(h) for h in hits if os.path.isfile(h)))
+    return sorted(unique, key=_rank)
+
+
+def find(saved_path: str | None = None, roots: list[str] | None = None) -> str | None:
+    """The user's chosen Veyra.exe if it still exists, else wherever Veyra is installed, else None."""
     if saved_path and os.path.isfile(saved_path):
         return saved_path
-    for path in _guesses():
-        if os.path.isfile(path):
-            return path
-    return None
+    found = candidates(roots)
+    return found[0] if found else None
+
+
+def locate_start_folder(env=os.environ) -> str:
+    """Where the Locate Veyra window opens: Veyra's install folder if it's there."""
+    programs = os.path.join(env.get("LOCALAPPDATA", ""), "Programs")
+    for name in ("Veyra (NVIDIA)", "Veyra (AMD)"):
+        if os.path.isdir(os.path.join(programs, name)):
+            return os.path.join(programs, name)
+    return programs if os.path.isdir(programs) else os.path.expanduser("~")
 
 
 def looks_like_veyra(path: str) -> bool:
@@ -57,9 +140,10 @@ def looks_like_veyra(path: str) -> bool:
 
 
 def open_clip(exe: str, video: str) -> None:
-    """Start Veyra with the clip. Veyra opens the file if it accepts paths; otherwise it just starts."""
+    """Start Veyra on its Professional page with the clip open (Veyra 2.x: `--page pro <file>`)."""
     flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-    subprocess.Popen([exe, video], cwd=os.path.dirname(exe) or None, creationflags=flags, close_fds=True)
+    subprocess.Popen([exe, "--page", "pro", video], cwd=os.path.dirname(exe) or None, creationflags=flags,
+                     close_fds=True)
 
 
 # ---------- picking up Veyra's export automatically ----------

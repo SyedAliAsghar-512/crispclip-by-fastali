@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QDialog, QFileDialog, QH
 
 from .. import APP_NAME, CREDIT_LINE, DEVELOPER, VERSION
 from ..core import gpu, updates
+from ..core.presets import PRESETS
 from ..core.tools import tool_summary
 from . import theme
 from .license_dialog import LicenseDetails, show_move_help
@@ -139,6 +140,19 @@ class SettingsDialog(QDialog):
         self.mode_video.toggled.connect(self._save_mode)
         lay.addWidget(label("Files are named output.mp4, then output1.mp4, output2.mp4 and so on. Nothing is "
                             "overwritten.", "Faint", wrap=True))
+        lay.addSpacing(8)
+        lay.addWidget(section("Default quality"))
+        current = self.settings.value("output/preset", "max", type=str)
+        qgroup = QButtonGroup(page)
+        for p in PRESETS.values():
+            radio = QRadioButton(f"{p.name}  ·  {p.summary.split(' · H.264 ')[1].split(',')[0]}")
+            radio.setChecked(p.key == current or (current not in PRESETS and p.key == "max"))
+            radio.toggled.connect(lambda on, k=p.key: on and self.settings.setValue("output/preset", k))
+            qgroup.addButton(radio)
+            lay.addWidget(radio)
+            hint = label(p.description, "Faint", wrap=True)
+            hint.setContentsMargins(24, 0, 0, 2)
+            lay.addWidget(hint)
         lay.addSpacing(8)
         lay.addWidget(section("Exports"))
         self.keep_normal = self._check("Also save an unpatched copy by default", "output/keep_normal", False,

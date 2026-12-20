@@ -93,3 +93,15 @@ def test_no_viewer_internet_speed_notes():
         found = titles(review(src, STEADY, None, plan_output(src), MAX_QUALITY, True))
         assert not any("internet" in title.lower() or "Mbps" in title and "bitrate" not in title.lower()
                        for title in found)
+
+
+def test_smooth_playback_is_always_1080p60_at_8_mbps():
+    from crispclip.core.presets import SMOOTH
+    for fps in (60, 30, 59.94, 29.97):
+        src = info(avg_fps=fps, r_fps=fps)
+        plan = plan_output(src, SMOOTH)
+        assert (plan.width, plan.height, plan.fps, plan.video_kbps) == (1920, 1080, 60, 8000)
+    assert plan_output(info(), MAX_QUALITY).video_kbps == 20000  # Max Quality unchanged
+    found = titles(review(info(avg_fps=30, r_fps=30), STEADY, None, plan_output(info(avg_fps=30, r_fps=30), SMOOTH),
+                          SMOOTH, True))
+    assert found.get("Output will be 60 fps") == INFO

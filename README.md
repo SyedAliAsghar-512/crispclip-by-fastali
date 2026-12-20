@@ -51,6 +51,8 @@ Files are saved as `output.mp4`, then `output1.mp4`, `output2.mp4` and so on, so
 ## DLSS check and Veyra (Windows)
 
 CrispClip shows each computer's graphics card and its NVIDIA DLSS level (DLSS 5 needs an RTX 50 card).
+Two qualities: **Max Quality** (20 Mbps, sharpest) and **Smooth Playback** (1080p 60 fps, 8 Mbps, plays without pausing on normal 4G and Wi-Fi).
+
 Every computer shows the **DLSS 5 Look in Veyra…** button; it works on Windows PCs with an NVIDIA RTX 30-series or
 newer card (others see why it's unavailable). It opens the clip in [Veyra](https://github.com/Likely7/Veyra-NRVideo/releases),
 a free, open-source third-party app (NVIDIA RTX cards only). CrispClip doesn't bundle Veyra or any NVIDIA files; it

@@ -85,6 +85,10 @@ QListWidget#SettingsNav::item:selected {{ background: {PANEL_3}; color: {TEXT}; 
 QListWidget#SettingsNav::item:hover:!selected {{ background: {PANEL_2}; }}
 QLabel#Section {{ font-size: 11px; font-weight: 600; color: {FAINT}; letter-spacing: 0.6px; }}
 QLabel#Big {{ font-size: 16px; font-weight: 600; }}
+#Segmented {{ background: {FIELD}; border: 1px solid {BORDER_2}; border-radius: 8px; }}
+QPushButton#Segment {{ background: transparent; border: none; border-radius: 6px; padding: 6px 10px; color: {MUTED}; font-weight: 500; }}
+QPushButton#Segment:hover:!checked {{ color: {TEXT}; }}
+QPushButton#Segment:checked {{ background: {PANEL_3}; color: {TEXT}; font-weight: 600; }}
 QProgressBar {{ background: {PANEL_3}; border: none; border-radius: 3px; min-height: 6px; max-height: 6px; }}
 QProgressBar::chunk {{ background: {ACCENT}; border-radius: 3px; }}
 QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}

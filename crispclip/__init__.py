@@ -2,6 +2,6 @@
 
 APP_NAME = "CrispClip By FastAli"
 APP_SHORT = "CrispClip"
-VERSION = "1.1.4"
+VERSION = "1.1.5"
 DEVELOPER = "Syed Ali Asghar"
 CREDIT_LINE = f"Software developed by {DEVELOPER}"

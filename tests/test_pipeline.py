@@ -82,3 +82,13 @@ def test_output_names_count_up(tmp_path):
     out = tmp_path / "out"
     names = [os.path.basename(pipeline.process(analysis, MAX_QUALITY, str(out)).output_path) for _ in range(3)]
     assert names == ["output.mp4", "output1.mp4", "output2.mp4"]
+
+
+def test_smooth_playback_export_is_60fps_8mbps(tmp_path):
+    from crispclip.core.presets import SMOOTH
+    src = make_clip(tmp_path / "smooth.mp4", size="1920x1080", rate=30, seconds=4)
+    analysis, result, stages, _ = _run(src, SMOOTH, tmp_path / "out")
+    out = result.out_info
+    assert result.all_ok, [c.title for c in result.checks if not c.ok]
+    assert (out.width, out.height) == (1920, 1080) and round(out.avg_fps) == 60
+    assert out.video_bitrate < 11_000_000  # about 8 Mbps, far under Max Quality's 20

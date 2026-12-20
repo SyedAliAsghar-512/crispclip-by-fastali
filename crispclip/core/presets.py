@@ -16,6 +16,8 @@ class Preset:
     kbps_60: int  # video bitrate when the output is 60 fps
     kbps_30: int  # video bitrate when the output is 30 fps or less
     audio_kbps: int = 192
+    force_60fps: bool = False  # always export 60 fps, whatever the source rate
+    description: str = ""
 
 
 MAX_QUALITY = Preset(
@@ -25,7 +27,25 @@ MAX_QUALITY = Preset(
     allow_60fps=True,
     kbps_60=20000,
     kbps_30=12000,
+    description="Sharpest picture. Plays smoothly on fast Wi-Fi; slower connections may pause to load.",
 )
+
+SMOOTH = Preset(
+    key="smooth",
+    name="Smooth Playback",
+    summary="1080p · 60 fps · H.264 8 Mbps, two-pass · AAC 192 kbps",
+    allow_60fps=True,
+    kbps_60=8000,
+    kbps_30=8000,
+    force_60fps=True,
+    description="Plays without pausing on normal 4G and home Wi-Fi. Very fast motion is a little softer.",
+)
+
+PRESETS = {p.key: p for p in (MAX_QUALITY, SMOOTH)}
+
+
+def preset_for(key: str | None) -> Preset:
+    return PRESETS.get(key or "", MAX_QUALITY)
 
 
 @dataclass
@@ -62,7 +82,7 @@ def _even(n: float) -> int:
 
 def plan_output(info: MediaInfo, preset: Preset = MAX_QUALITY) -> OutputPlan:
     src_fps = info.avg_fps or info.r_fps or 30
-    if preset.allow_60fps and src_fps >= 50:
+    if preset.force_60fps or (preset.allow_60fps and src_fps >= 50):
         fps = 60
     elif src_fps >= 29:
         fps = 30

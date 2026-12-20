@@ -11,17 +11,37 @@ def test_saved_path_and_name_checks(tmp_path):
     exe = tmp_path / "Veyra.exe"
     exe.write_bytes(b"MZ")
     assert veyra.find(str(exe)) == str(exe)
-    assert veyra.find(str(tmp_path / "missing.exe")) in (None, *veyra._guesses())
+    assert veyra.find(str(tmp_path / "missing.exe"), roots=[str(tmp_path / "empty")]) is None
     assert veyra.looks_like_veyra("C:/Apps/Veyra/Veyra.exe")
     assert not veyra.looks_like_veyra("C:/Windows/notepad.exe")
 
 
-def test_usual_install_location_is_found(tmp_path, monkeypatch):
+def _exe(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"MZ")
+    return str(path)
+
+
+def test_installer_folder_is_found(tmp_path, monkeypatch):
+    # Veyra 2.x's installer: %LOCALAPPDATA%\\Programs\\Veyra (NVIDIA)\\Veyra.exe (this was missed before 1.1.5)
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
-    target = tmp_path / "Programs" / "Veyra" / "Veyra.exe"
-    target.parent.mkdir(parents=True)
-    target.write_bytes(b"MZ")
-    assert veyra.find(None) == str(target)
+    target = _exe(tmp_path / "Programs" / "Veyra (NVIDIA)" / "Veyra.exe")
+    assert veyra.find(None, roots=veyra.search_roots({"LOCALAPPDATA": str(tmp_path)})) == target
+    assert veyra.locate_start_folder({"LOCALAPPDATA": str(tmp_path)}) == os.path.dirname(target)
+
+
+def test_portable_zip_and_nvidia_build_preferred(tmp_path):
+    amd = _exe(tmp_path / "Veyra-2.2.6-AMD-win64-portable" / "Veyra.exe")
+    nvidia = _exe(tmp_path / "Veyra-2.2.6-NVIDIA-win64-portable" / "Veyra" / "Veyra.exe")  # one folder deeper
+    assert veyra.candidates([str(tmp_path)]) == [os.path.normpath(nvidia), os.path.normpath(amd)]
+    assert veyra.find(None, roots=[str(tmp_path)]) == os.path.normpath(nvidia)
+
+
+def test_open_clip_starts_on_professional_page(monkeypatch, tmp_path):
+    calls = []
+    monkeypatch.setattr(veyra.subprocess, "Popen", lambda args, **kw: calls.append(args))
+    veyra.open_clip("C:/Veyra/Veyra.exe", "C:/clips/match.mp4")
+    assert calls == [["C:/Veyra/Veyra.exe", "--page", "pro", "C:/clips/match.mp4"]]
 
 
 def test_button_only_on_windows(monkeypatch, tmp_path):
